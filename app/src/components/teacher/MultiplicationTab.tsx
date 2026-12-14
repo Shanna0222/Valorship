@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { awardCoins } from '../../lib/rewards';
-import { IconArrowRight, IconCheck, IconSparkle, ValorCoin } from '../ui';
+import { IconArrowRight, IconCheck, IconSparkle, IconSpeaker, IconStop, ValorCoin } from '../ui';
+import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import DrawingBoard from './DrawingBoard';
 import type { Skill } from '../../lib/types';
 
@@ -44,6 +45,8 @@ export default function MultiplicationTab({
   userId,
   gradeBand,
   skills,
+  autoRead,
+  voiceURI,
   onCoinsAwarded,
 }: {
   studentId: string;
@@ -51,6 +54,8 @@ export default function MultiplicationTab({
   userId: string;
   gradeBand: string;
   skills: Skill[];
+  autoRead: boolean;
+  voiceURI: string | null;
   onCoinsAwarded: (amount: number, message: string) => void;
 }) {
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 6, col: 7 });
@@ -70,6 +75,12 @@ export default function MultiplicationTab({
   const [finished, setFinished] = useState(false);
   const [coinsEarned, setCoinsEarned] = useState(0);
   const finishedRef = useRef(false);
+  const [speaking, setSpeaking] = useState<'fact' | 'question' | 'feedback' | null>(null);
+  const speechSupported = isSpeechSupported();
+  const autoQuestionRef = useRef<string | null>(null);
+
+  // Never keep talking after leaving the tab.
+  useEffect(() => () => stopSpeaking(), []);
 
   const practicing = facts.length > 0 && !finished;
   const current = facts[index];
@@ -86,7 +97,45 @@ export default function MultiplicationTab({
     );
   }, [skills, gradeBand]);
 
+  function speakFact() {
+    setSpeaking('fact');
+    speak(
+      `${selected.row} times ${selected.col} equals ${selected.row * selected.col}. That's ${selected.row} groups of ${selected.col}.`,
+      { voiceURI, onEnd: () => setSpeaking(null) },
+    );
+  }
+
+  function speakQuestion() {
+    if (!current) return;
+    setSpeaking('question');
+    speak(`What is ${current.a} times ${current.b}?`, {
+      voiceURI,
+      onEnd: () => setSpeaking(null),
+    });
+  }
+
+  function stopVoice() {
+    stopSpeaking();
+    setSpeaking(null);
+  }
+
+  // Auto-read each practice fact when it appears.
+  useEffect(() => {
+    if (!autoRead || !speechSupported || !practicing || !current) return;
+    const key = `${index}:${current.a}x${current.b}`;
+    if (autoQuestionRef.current === key) return;
+    autoQuestionRef.current = key;
+    setSpeaking('question');
+    speak(`What is ${current.a} times ${current.b}?`, {
+      voiceURI,
+      onEnd: () => setSpeaking(null),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRead, speechSupported, practicing, index, current?.a, current?.b]);
+
   function startPractice() {
+    stopVoice();
+    autoQuestionRef.current = null;
     setFacts(makeFacts(tableChoice));
     setIndex(0);
     setInput('');
@@ -114,28 +163,34 @@ export default function MultiplicationTab({
         setBestStreak((best) => Math.max(best, nextStreak));
       }
       setCorrectCount((n) => n + 1);
-      setFeedback({
-        kind: 'correct',
-        message:
-          attempts === 0 && streak + 1 >= 3
-            ? `Yes! ${current.a} × ${current.b} = ${answer}. That's ${streak + 1} in a row — you're on fire! 🔥`
-            : `Yes! ${current.a} × ${current.b} = ${answer}.`,
-      });
+      const message =
+        attempts === 0 && streak + 1 >= 3
+          ? `Yes! ${current.a} × ${current.b} = ${answer}. That's ${streak + 1} in a row — you're on fire! 🔥`
+          : `Yes! ${current.a} × ${current.b} = ${answer}.`;
+      setFeedback({ kind: 'correct', message });
+      if (autoRead && speechSupported) {
+        setSpeaking('feedback');
+        speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
+      }
       return;
     }
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
     setStreak(0);
     if (nextAttempts >= 2) {
-      setFeedback({
-        kind: 'revealed',
-        message: `Good try! ${current.a} × ${current.b} = ${answer}. Picture ${current.a} groups of ${current.b} on the drawing board.`,
-      });
+      const message = `Good try! ${current.a} × ${current.b} = ${answer}. Picture ${current.a} groups of ${current.b} on the drawing board.`;
+      setFeedback({ kind: 'revealed', message });
+      if (autoRead && speechSupported) {
+        setSpeaking('feedback');
+        speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
+      }
     } else {
-      setFeedback({
-        kind: 'wrong',
-        message: `Not quite. Hint: skip-count by ${current.b}, ${current.a} times — or draw ${current.a} groups of ${current.b}.`,
-      });
+      const message = `Not quite. Hint: skip-count by ${current.b}, ${current.a} times — or draw ${current.a} groups of ${current.b}.`;
+      setFeedback({ kind: 'wrong', message });
+      if (autoRead && speechSupported) {
+        setSpeaking('feedback');
+        speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
+      }
     }
   }
 
@@ -177,6 +232,7 @@ export default function MultiplicationTab({
   }
 
   function next() {
+    stopVoice();
     if (index + 1 >= facts.length) {
       finish(correctCount, firstTryCorrect);
       return;
@@ -219,6 +275,24 @@ export default function MultiplicationTab({
               <span className="block text-[13px] text-navy-100">
                 {selected.row} groups of {selected.col}
               </span>
+              {speechSupported && (
+                <button
+                  type="button"
+                  onClick={speaking === 'fact' ? stopVoice : speakFact}
+                  className="mt-3 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-gradient-to-r from-gold-300 to-gold-500 px-5 py-2.5 font-semibold text-navy-950 shadow-gold transition hover:brightness-105"
+                  aria-label={`Hear ${selected.row} times ${selected.col} read aloud`}
+                >
+                  {speaking === 'fact' ? (
+                    <>
+                      <IconStop className="h-5 w-5" /> Stop voice
+                    </>
+                  ) : (
+                    <>
+                      <IconSpeaker className="h-6 w-6" /> Hear it
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -391,6 +465,25 @@ export default function MultiplicationTab({
                 className="input mt-0 min-h-[72px] w-36 rounded-3xl px-4 text-center font-display text-4xl font-bold disabled:opacity-70"
               />
             </div>
+
+            {speechSupported && (
+              <button
+                type="button"
+                onClick={speaking === 'question' ? stopVoice : speakQuestion}
+                className="btn-ghost mt-5 min-h-[52px] px-6 py-3 text-base"
+                aria-label="Hear this multiplication question read aloud"
+              >
+                {speaking === 'question' ? (
+                  <>
+                    <IconStop className="h-5 w-5" /> Stop voice
+                  </>
+                ) : (
+                  <>
+                    <IconSpeaker className="h-6 w-6" /> Hear the question
+                  </>
+                )}
+              </button>
+            )}
 
             {feedback && (
               <div
