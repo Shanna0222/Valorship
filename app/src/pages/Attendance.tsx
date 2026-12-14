@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
+import { Avatar, EmptyState, IconCalendar, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import { ATTENDANCE_STATUSES, type AttendanceRecord, type AttendanceStatus } from '../lib/types';
 
-const inputCls =
-  'mt-1 w-full rounded-lg border border-navy-200 px-3 py-2 outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-200';
-
-const statusColors: Record<AttendanceStatus, string> = {
-  Present: 'bg-green-100 text-green-800',
-  Absent: 'bg-red-100 text-red-700',
-  Excused: 'bg-amber-100 text-amber-800',
-  'Educational Activity': 'bg-navy-100 text-navy-800',
+const statusStyles: Record<AttendanceStatus, { pill: string; dot: string }> = {
+  Present: { pill: 'bg-emerald-50 text-emerald-700 ring-emerald-200', dot: 'bg-emerald-500' },
+  Absent: { pill: 'bg-rose-50 text-rose-700 ring-rose-200', dot: 'bg-rose-500' },
+  Excused: { pill: 'bg-amber-50 text-amber-700 ring-amber-200', dot: 'bg-amber-500' },
+  'Educational Activity': { pill: 'bg-sky-50 text-sky-700 ring-sky-200', dot: 'bg-sky-500' },
 };
+
+function StatusPill({ status }: { status: AttendanceStatus }) {
+  const s = statusStyles[status];
+  return (
+    <span className={`pill whitespace-nowrap ${s.pill}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+      {status}
+    </span>
+  );
+}
 
 export default function Attendance() {
   const { user, configured } = useAuth();
@@ -106,115 +115,184 @@ export default function Attendance() {
     else reload();
   }
 
-  const studentName = (id: string) => {
-    const s = students.find((st) => st.id === id);
-    return s ? `${s.first_name} ${s.last_name}` : 'Student';
-  };
+  const studentFor = (id: string) => students.find((st) => st.id === id);
 
   return (
     <div>
-      <h1 className="font-serif text-3xl font-bold text-navy-900">Attendance</h1>
-      <p className="mt-1 text-navy-600">Log each school day. Dated records double as your attendance evidence.</p>
+      <PageHeader
+        eyebrow="Daily records"
+        title="Attendance"
+        subtitle="Log each school day in seconds. Dated records double as your attendance evidence for the year."
+      />
 
-      {error && <div className="mt-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {error && <div className="alert-error mt-6">{error}</div>}
 
       {studentsLoading ? (
-        <p className="mt-8 text-navy-600">Loading…</p>
+        <LoadingState label="Loading attendance…" />
       ) : students.length === 0 ? (
-        <p className="mt-8 rounded-xl border border-navy-100 bg-white p-6 text-navy-600">
-          Add a student first on the Students page, then come back to log attendance.
-        </p>
+        <div className="card animate-fade-up mt-8">
+          <EmptyState
+            icon={<IconStudents className="h-8 w-8" />}
+            title="Add a student first"
+            actionTo="/students"
+            actionLabel="Go to Students"
+          >
+            Attendance is logged per child, so add a student profile first — then come back
+            here to record school days.
+          </EmptyState>
+        </div>
       ) : (
         <>
-          <form onSubmit={handleSubmit} className="mt-8 rounded-2xl border border-navy-100 bg-white p-6 shadow-sm">
-            <h2 className="font-serif text-xl font-bold text-navy-900">Log attendance</h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="block text-sm font-medium text-navy-700">
-                Student
-                <select required value={form.student_id} onChange={(e) => setForm({ ...form, student_id: e.target.value })} className={inputCls}>
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>{s.first_name} {s.last_name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm font-medium text-navy-700">
-                Date
-                <input type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={inputCls} />
-              </label>
-              <label className="block text-sm font-medium text-navy-700">
-                Status
-                <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as AttendanceStatus })} className={inputCls}>
-                  {ATTENDANCE_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm font-medium text-navy-700">
-                Educational activity <span className="font-normal text-navy-400">(optional)</span>
-                <input value={form.activity} onChange={(e) => setForm({ ...form, activity: e.target.value })} className={inputCls} placeholder="e.g. Library trip, science museum" />
-              </label>
-              <label className="block text-sm font-medium text-navy-700 sm:col-span-2 lg:col-span-4">
-                Notes <span className="font-normal text-navy-400">(optional)</span>
-                <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inputCls} />
-              </label>
+          <form
+            onSubmit={handleSubmit}
+            className="card animate-fade-up relative mt-8 overflow-hidden p-6 sm:p-8"
+            style={{ animationDelay: '80ms' }}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-emerald-100/80 blur-3xl"
+            />
+            <div className="relative">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
+                  <IconCalendar className="h-5 w-5" />
+                </span>
+                <h2 className="section-title">Log attendance</h2>
+              </div>
+
+              <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="label">
+                  Student
+                  <select required value={form.student_id} onChange={(e) => setForm({ ...form, student_id: e.target.value })} className="input">
+                    {students.map((s) => (
+                      <option key={s.id} value={s.id}>{s.first_name} {s.last_name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="label">
+                  Date
+                  <input type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="input" />
+                </label>
+                <label className="label">
+                  Status
+                  <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as AttendanceStatus })} className="input">
+                    {ATTENDANCE_STATUSES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="label">
+                  Educational activity <span className="label-hint">(optional)</span>
+                  <input value={form.activity} onChange={(e) => setForm({ ...form, activity: e.target.value })} className="input" placeholder="e.g. Library trip, science museum" />
+                </label>
+                <label className="label sm:col-span-2 lg:col-span-4">
+                  Notes <span className="label-hint">(optional)</span>
+                  <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="input" placeholder="Anything worth remembering about today…" />
+                </label>
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center gap-4">
+                <button type="submit" disabled={busy} className="btn-primary">
+                  {busy ? 'Saving…' : 'Log attendance'}
+                </button>
+                <StatusPill status={form.status} />
+              </div>
             </div>
-            <button type="submit" disabled={busy} className="mt-5 rounded-lg bg-navy-800 px-4 py-2 font-semibold text-white hover:bg-navy-700 disabled:opacity-60">
-              {busy ? 'Saving…' : 'Log attendance'}
-            </button>
           </form>
 
-          <section className="mt-8 rounded-2xl border border-navy-100 bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-serif text-xl font-bold text-navy-900">Attendance records</h2>
-              <select value={filterStudent} onChange={(e) => setFilterStudent(e.target.value)} className="rounded-lg border border-navy-200 px-3 py-2 text-sm">
+          <section className="card animate-fade-up mt-8 overflow-hidden" style={{ animationDelay: '160ms' }}>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-navy-50 px-6 py-5 sm:px-8">
+              <div>
+                <h2 className="section-title">Attendance records</h2>
+                <p className="mt-0.5 text-sm text-navy-500">
+                  {visible.length} {visible.length === 1 ? 'day' : 'days'} shown
+                </p>
+              </div>
+              <select
+                value={filterStudent}
+                onChange={(e) => setFilterStudent(e.target.value)}
+                className="input mt-0 w-auto rounded-full py-2 text-sm font-semibold"
+                aria-label="Filter by student"
+              >
                 <option value="">All students</option>
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>{s.first_name} {s.last_name}</option>
                 ))}
               </select>
             </div>
-            <div className="mt-4 flex flex-wrap gap-2 text-sm">
+
+            <div className="flex flex-wrap gap-2 px-6 pt-5 sm:px-8">
               {ATTENDANCE_STATUSES.map((s) => (
-                <span key={s} className={`rounded-full px-3 py-1 font-medium ${statusColors[s]}`}>
-                  {s}: {summary[s]}
+                <span key={s} className={`pill ${statusStyles[s].pill}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${statusStyles[s].dot}`} />
+                  {s}
+                  <span className="rounded-full bg-white/70 px-1.5 py-px text-[11px] font-extrabold">
+                    {summary[s]}
+                  </span>
                 </span>
               ))}
             </div>
+
             {loading ? (
-              <p className="mt-4 text-navy-600">Loading…</p>
+              <LoadingState label="Loading records…" />
             ) : visible.length === 0 ? (
-              <p className="mt-4 text-navy-600">No attendance logged yet.</p>
+              <EmptyState icon={<IconCalendar className="h-8 w-8" />} title="No attendance logged yet">
+                Your first entry will appear here. Most families log the day right after
+                lessons — it quickly becomes a happy little ritual.
+              </EmptyState>
             ) : (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-sm">
+              <div className="overflow-x-auto px-3 pb-4 pt-2 sm:px-5">
+                <table className="data-table min-w-[640px]">
                   <thead>
-                    <tr className="border-b border-navy-100 text-navy-500">
-                      <th className="py-2 pr-4 font-medium">Date</th>
-                      <th className="py-2 pr-4 font-medium">Student</th>
-                      <th className="py-2 pr-4 font-medium">Status</th>
-                      <th className="py-2 pr-4 font-medium">Activity / notes</th>
-                      <th className="py-2 font-medium" />
+                    <tr>
+                      <th>Date</th>
+                      <th>Student</th>
+                      <th>Status</th>
+                      <th>Activity / notes</th>
+                      <th><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((r) => (
-                      <tr key={r.id} className="border-b border-navy-50">
-                        <td className="py-2 pr-4 whitespace-nowrap">{r.date}</td>
-                        <td className="py-2 pr-4">{studentName(r.student_id)}</td>
-                        <td className="py-2 pr-4">
-                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusColors[r.status]}`}>{r.status}</span>
-                        </td>
-                        <td className="py-2 pr-4 text-navy-600">{[r.activity, r.notes].filter(Boolean).join(' — ')}</td>
-                        <td className="py-2 text-right">
-                          <button onClick={() => handleDelete(r)} className="text-sm font-medium text-red-700 hover:underline">Delete</button>
-                        </td>
-                      </tr>
-                    ))}
+                    {visible.map((r) => {
+                      const student = studentFor(r.student_id);
+                      return (
+                        <tr key={r.id}>
+                          <td className="whitespace-nowrap font-semibold text-navy-800">{r.date}</td>
+                          <td>
+                            <span className="flex items-center gap-2.5">
+                              {student && (
+                                <Avatar firstName={student.first_name} lastName={student.last_name} size="h-8 w-8 text-[11px]" />
+                              )}
+                              <span className="font-medium text-navy-900">
+                                {student ? `${student.first_name} ${student.last_name}` : 'Student'}
+                              </span>
+                            </span>
+                          </td>
+                          <td><StatusPill status={r.status} /></td>
+                          <td className="text-navy-600">{[r.activity, r.notes].filter(Boolean).join(' — ') || '—'}</td>
+                          <td className="text-right">
+                            <button
+                              onClick={() => handleDelete(r)}
+                              className="rounded-full px-3 py-1 text-[13px] font-semibold text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </section>
+
+          <p className="mt-6 text-center text-sm text-navy-500">
+            Need a summary for your records?{' '}
+            <Link to="/reports" className="link-gold">
+              See Progress Reports
+            </Link>
+          </p>
         </>
       )}
     </div>

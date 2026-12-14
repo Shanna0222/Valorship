@@ -2,6 +2,25 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SetupNotice from '../components/SetupNotice';
+import { IconArrowRight, IconBook, IconCalendar, IconCheck, IconSkills, ShieldMark, Wordmark } from '../components/ui';
+
+const FEATURES = [
+  {
+    Icon: IconCalendar,
+    title: 'Attendance without the binder',
+    text: 'Log each school day in seconds — dated records that double as your evidence.',
+  },
+  {
+    Icon: IconSkills,
+    title: 'Mastery you approve',
+    text: 'Skills move from Not Introduced to Mastered only when you say so. Never automatically.',
+  },
+  {
+    Icon: IconBook,
+    title: 'Grades & reports, handled',
+    text: 'Averages, letter grades, and printable progress reports for every season of learning.',
+  },
+];
 
 export default function Login() {
   const { signIn, signUp, configured } = useAuth();
@@ -33,99 +52,146 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-navy-900 px-4 py-10">
-      <div className="w-full max-w-md">
-        <div className="mb-8 text-center text-white">
-          <div className="font-serif text-5xl font-bold tracking-wide">
-            Valor<span className="text-gold-400">ship</span>
+    <div className="min-h-screen lg:grid lg:grid-cols-[1.05fr_1fr]">
+      {/* Brand panel ------------------------------------------------------ */}
+      <section className="navy-panel overflow-hidden px-6 pb-10 pt-10 text-white sm:px-12 lg:flex lg:flex-col lg:justify-between lg:py-14">
+        <div className="relative flex items-center gap-3.5">
+          <ShieldMark className="h-12 w-12 drop-shadow-[0_6px_16px_rgba(211,161,61,0.45)]" />
+          <div>
+            <Wordmark tone="light" />
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.3em] text-gold-200/90">
+              Learning With Purpose
+            </p>
           </div>
-          <p className="mt-2 text-navy-200">Learning With Purpose</p>
-          <div className="mx-auto mt-4 h-0.5 w-20 rounded bg-gold-500" />
-          <p className="mt-4 text-sm text-navy-200">
-            Attendance, grades, and skill mastery for homeschool families —
-            with parents always in control.
-          </p>
         </div>
 
-        {!configured && (
-          <div className="mb-6">
-            <SetupNotice />
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="rounded-2xl bg-white p-8 shadow-xl">
-          <h1 className="font-serif text-2xl font-bold text-navy-900">
-            {mode === 'signin' ? 'Parent sign in' : 'Create parent account'}
+        <div className="relative mt-12 max-w-xl lg:mt-0">
+          <h1 className="animate-fade-up font-display text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
+            Your homeschool,
+            <br />
+            <span className="gold-text italic">beautifully</span> in hand.
           </h1>
+          <p
+            className="animate-fade-up mt-5 max-w-md text-[15px] leading-relaxed text-navy-100"
+            style={{ animationDelay: '90ms' }}
+          >
+            Attendance, grades, and skill mastery for homeschool families — with parents
+            always in control of every advancement.
+          </p>
 
-          {error && (
-            <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
-          )}
-          {notice && (
-            <div className="mt-4 rounded-lg bg-green-50 px-4 py-3 text-sm text-green-800">
-              {notice}
+          <ul className="mt-10 hidden space-y-5 lg:block">
+            {FEATURES.map(({ Icon, title, text }, i) => (
+              <li
+                key={title}
+                className="animate-fade-up flex items-start gap-4"
+                style={{ animationDelay: `${160 + i * 90}ms` }}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-gold-300/30 bg-white/[0.07] text-gold-300">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span>
+                  <span className="block font-display text-lg font-semibold">{title}</span>
+                  <span className="mt-0.5 block max-w-sm text-sm leading-relaxed text-navy-200">
+                    {text}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <p className="relative mt-12 hidden items-center gap-2 text-sm text-navy-200 lg:flex">
+          <IconCheck className="h-4 w-4 text-gold-300" />
+          Built for the kitchen table, the couch, and everywhere learning happens.
+        </p>
+      </section>
+
+      {/* Form panel ------------------------------------------------------- */}
+      <section className="flex items-center justify-center px-5 py-12 sm:px-10">
+        <div className="animate-fade-up w-full max-w-md" style={{ animationDelay: '120ms' }}>
+          {!configured && (
+            <div className="mb-6">
+              <SetupNotice />
             </div>
           )}
 
-          <label className="mt-6 block text-sm font-medium text-navy-700">
-            Email
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-navy-200 px-3 py-2 outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-200"
-              placeholder="you@example.com"
-            />
-          </label>
-          <label className="mt-4 block text-sm font-medium text-navy-700">
-            Password
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-navy-200 px-3 py-2 outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-200"
-              placeholder="••••••••"
-            />
-          </label>
+          <form onSubmit={handleSubmit} className="card p-7 sm:p-9">
+            <p className="page-eyebrow">{mode === 'signin' ? 'Welcome back' : 'Join Valorship'}</p>
+            <h2 className="mt-1.5 font-display text-3xl font-semibold tracking-tight text-navy-900">
+              {mode === 'signin' ? 'Parent sign in' : 'Create parent account'}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-navy-600">
+              {mode === 'signin'
+                ? 'Pick up right where your school day left off.'
+                : 'One account for your whole family — add each child after you sign in.'}
+            </p>
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="mt-6 w-full rounded-lg bg-navy-800 px-4 py-2.5 font-semibold text-white transition-colors hover:bg-navy-700 disabled:opacity-60"
-          >
-            {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
-          </button>
+            {error && <div className="alert-error mt-5">{error}</div>}
+            {notice && <div className="alert-success mt-5">{notice}</div>}
 
-          <p className="mt-4 text-center text-sm text-navy-600">
-            {mode === 'signin' ? (
-              <>
-                New to Valorship?{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('signup')}
-                  className="font-semibold text-gold-600 hover:underline"
-                >
-                  Create an account
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('signin')}
-                  className="font-semibold text-gold-600 hover:underline"
-                >
-                  Sign in
-                </button>
-              </>
-            )}
+            <label className="label mt-7">
+              Email
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="input"
+                placeholder="you@example.com"
+              />
+            </label>
+            <label className="label mt-5">
+              Password
+              <input
+                type="password"
+                required
+                minLength={6}
+                autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="input"
+                placeholder="••••••••"
+              />
+            </label>
+
+            <button type="submit" disabled={busy} className="btn-primary mt-7 w-full py-3 text-[15px]">
+              {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
+              {!busy && <IconArrowRight className="h-4 w-4" />}
+            </button>
+
+            <div className="mt-7 flex items-center gap-4" aria-hidden="true">
+              <span className="h-px flex-1 bg-navy-100" />
+              <ShieldMark className="h-5 w-5 opacity-70" />
+              <span className="h-px flex-1 bg-navy-100" />
+            </div>
+
+            <p className="mt-5 text-center text-sm text-navy-600">
+              {mode === 'signin' ? (
+                <>
+                  New to Valorship?{' '}
+                  <button type="button" onClick={() => setMode('signup')} className="link-gold">
+                    Create an account
+                  </button>
+                </>
+              ) : (
+                <>
+                  Already have an account?{' '}
+                  <button type="button" onClick={() => setMode('signin')} className="link-gold">
+                    Sign in
+                  </button>
+                </>
+              )}
+            </p>
+          </form>
+
+          <p className="mt-6 text-center text-xs leading-relaxed text-navy-400">
+            Your family's records stay private to your account.
+            <br />
+            Valorship assists — parents decide.
           </p>
-        </form>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

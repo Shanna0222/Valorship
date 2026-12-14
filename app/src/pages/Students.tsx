@@ -3,10 +3,8 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
+import { Avatar, EmptyState, IconPlus, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import type { Student } from '../lib/types';
-
-const inputCls =
-  'mt-1 w-full rounded-lg border border-navy-200 px-3 py-2 outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-200';
 
 export default function Students() {
   const { user, configured } = useAuth();
@@ -27,6 +25,7 @@ export default function Students() {
       grade_level: s.grade_level ?? '',
       notes: s.notes ?? '',
     });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function resetForm() {
@@ -69,72 +68,122 @@ export default function Students() {
 
   return (
     <div>
-      <h1 className="font-serif text-3xl font-bold text-navy-900">Students</h1>
-      <p className="mt-1 text-navy-600">Create and manage a profile for each child you homeschool.</p>
+      <PageHeader
+        eyebrow="Family"
+        title="Students"
+        subtitle="Create and manage a profile for each child you homeschool. Everything else in Valorship builds on these."
+      />
 
-      {(error || formError) && (
-        <div className="mt-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error ?? formError}</div>
-      )}
+      {(error || formError) && <div className="alert-error mt-6">{error ?? formError}</div>}
 
-      <form onSubmit={handleSubmit} className="mt-8 rounded-2xl border border-navy-100 bg-white p-6 shadow-sm">
-        <h2 className="font-serif text-xl font-bold text-navy-900">
-          {editing ? `Edit ${editing.first_name} ${editing.last_name}` : 'Add a student'}
-        </h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className="block text-sm font-medium text-navy-700">
-            First name
-            <input required value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block text-sm font-medium text-navy-700">
-            Last name
-            <input required value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block text-sm font-medium text-navy-700">
-            Birth date <span className="font-normal text-navy-400">(optional)</span>
-            <input type="date" value={form.birth_date} onChange={(e) => setForm({ ...form, birth_date: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block text-sm font-medium text-navy-700">
-            Grade level
-            <input value={form.grade_level} onChange={(e) => setForm({ ...form, grade_level: e.target.value })} className={inputCls} placeholder="e.g. Grade 3" />
-          </label>
-          <label className="block text-sm font-medium text-navy-700 sm:col-span-2">
-            Parent notes <span className="font-normal text-navy-400">(optional)</span>
-            <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inputCls} rows={2} />
-          </label>
-        </div>
-        <div className="mt-5 flex gap-3">
-          <button type="submit" disabled={busy} className="rounded-lg bg-navy-800 px-4 py-2 font-semibold text-white hover:bg-navy-700 disabled:opacity-60">
-            {busy ? 'Saving…' : editing ? 'Save changes' : 'Add student'}
-          </button>
-          {editing && (
-            <button type="button" onClick={resetForm} className="rounded-lg border border-navy-200 px-4 py-2 font-medium text-navy-700 hover:bg-navy-50">
-              Cancel
+      <form
+        onSubmit={handleSubmit}
+        className="card animate-fade-up relative mt-8 overflow-hidden p-6 sm:p-8"
+        style={{ animationDelay: '80ms' }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-gold-100/70 blur-3xl"
+        />
+        <div className="relative">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
+              <IconPlus className="h-5 w-5" />
+            </span>
+            <h2 className="section-title">
+              {editing ? `Edit ${editing.first_name} ${editing.last_name}` : 'Add a student'}
+            </h2>
+          </div>
+          <div className="mt-6 grid gap-5 sm:grid-cols-2">
+            <label className="label">
+              First name
+              <input required value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} className="input" placeholder="e.g. Rhea" />
+            </label>
+            <label className="label">
+              Last name
+              <input required value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} className="input" placeholder="Family name" />
+            </label>
+            <label className="label">
+              Birth date <span className="label-hint">(optional)</span>
+              <input type="date" value={form.birth_date} onChange={(e) => setForm({ ...form, birth_date: e.target.value })} className="input" />
+            </label>
+            <label className="label">
+              Grade level
+              <input value={form.grade_level} onChange={(e) => setForm({ ...form, grade_level: e.target.value })} className="input" placeholder="e.g. Grade 3" />
+            </label>
+            <label className="label sm:col-span-2">
+              Parent notes <span className="label-hint">(optional)</span>
+              <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="input" rows={2} placeholder="Strengths, interests, anything you want to remember…" />
+            </label>
+          </div>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button type="submit" disabled={busy} className="btn-primary">
+              {busy ? 'Saving…' : editing ? 'Save changes' : 'Add student'}
             </button>
-          )}
+            {editing && (
+              <button type="button" onClick={resetForm} className="btn-ghost">
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
       </form>
 
-      <section className="mt-8 rounded-2xl border border-navy-100 bg-white p-6 shadow-sm">
-        <h2 className="font-serif text-xl font-bold text-navy-900">Your students</h2>
+      <section className="animate-fade-up mt-10" style={{ animationDelay: '160ms' }}>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="section-title">Your students</h2>
+          {!loading && students.length > 0 && (
+            <span className="text-sm font-medium text-navy-500">
+              {students.length} {students.length === 1 ? 'learner' : 'learners'}
+            </span>
+          )}
+        </div>
+
         {loading ? (
-          <p className="mt-3 text-navy-600">Loading…</p>
+          <LoadingState label="Loading students…" />
         ) : students.length === 0 ? (
-          <p className="mt-3 text-navy-600">No students yet. Add your first student above.</p>
+          <div className="card mt-5">
+            <EmptyState icon={<IconStudents className="h-8 w-8" />} title="No students yet">
+              Add your first student above — it takes less than a minute, and then attendance,
+              grades, and skill tracking are ready to go.
+            </EmptyState>
+          </div>
         ) : (
-          <ul className="mt-4 divide-y divide-navy-50">
-            {students.map((s) => (
-              <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div>
-                  <div className="font-medium text-navy-900">{s.first_name} {s.last_name}</div>
-                  <div className="text-sm text-navy-500">
-                    {s.grade_level ?? 'Grade not set'}
-                    {s.birth_date ? ` · Born ${s.birth_date}` : ''}
+          <ul className="mt-5 grid gap-4 sm:grid-cols-2">
+            {students.map((s, i) => (
+              <li
+                key={s.id}
+                className="card card-hover animate-fade-up p-6"
+                style={{ animationDelay: `${200 + i * 60}ms` }}
+              >
+                <div className="flex items-start gap-4">
+                  <Avatar firstName={s.first_name} lastName={s.last_name} size="h-14 w-14 text-base" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-display text-xl font-semibold tracking-tight text-navy-900">
+                      {s.first_name} {s.last_name}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <span className="pill bg-gold-50 text-gold-700 ring-gold-200">
+                        {s.grade_level ?? 'Grade not set'}
+                      </span>
+                      {s.birth_date && (
+                        <span className="text-xs font-medium text-navy-400">Born {s.birth_date}</span>
+                      )}
+                    </div>
                   </div>
-                  {s.notes && <div className="text-sm text-navy-500">{s.notes}</div>}
                 </div>
-                <div className="flex gap-2">
-                  <button onClick={() => startEdit(s)} className="rounded-lg border border-navy-200 px-3 py-1.5 text-sm font-medium text-navy-700 hover:bg-navy-50">Edit</button>
-                  <button onClick={() => handleDelete(s)} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50">Delete</button>
+                {s.notes && (
+                  <p className="mt-4 rounded-2xl bg-cream-100 px-4 py-3 text-sm leading-relaxed text-navy-600">
+                    {s.notes}
+                  </p>
+                )}
+                <div className="mt-5 flex gap-2.5">
+                  <button onClick={() => startEdit(s)} className="btn-navy btn-sm">
+                    Edit profile
+                  </button>
+                  <button onClick={() => handleDelete(s)} className="btn-danger-ghost btn-sm">
+                    Delete
+                  </button>
                 </div>
               </li>
             ))}
