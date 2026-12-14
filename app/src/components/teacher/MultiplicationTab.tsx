@@ -75,6 +75,8 @@ export default function MultiplicationTab({
   const [finished, setFinished] = useState(false);
   const [coinsEarned, setCoinsEarned] = useState(0);
   const finishedRef = useRef(false);
+  const nextButtonRef = useRef<HTMLButtonElement>(null);
+  const answerInputRef = useRef<HTMLInputElement>(null);
   const [speaking, setSpeaking] = useState<'fact' | 'question' | 'feedback' | null>(null);
   const speechSupported = isSpeechSupported();
   const autoQuestionRef = useRef<string | null>(null);
@@ -84,6 +86,18 @@ export default function MultiplicationTab({
 
   const practicing = facts.length > 0 && !finished;
   const current = facts[index];
+  const questionCompleted =
+    feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+
+  // Focus "Next question" once answered; cursor in the box for each new fact.
+  useEffect(() => {
+    if (practicing && questionCompleted) nextButtonRef.current?.focus();
+  }, [practicing, questionCompleted, index]);
+
+  useEffect(() => {
+    if (practicing && !questionCompleted) answerInputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [practicing, index]);
 
   /** Catalog skill to attach practice evidence to (grade-level multiplication). */
   const evidenceSkill = useMemo(() => {
@@ -448,6 +462,7 @@ export default function MultiplicationTab({
                 {current.a} × {current.b} =
               </p>
               <input
+                ref={answerInputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -501,20 +516,24 @@ export default function MultiplicationTab({
             )}
 
             <div className="mt-6 flex flex-wrap gap-3">
-              {feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? (
-                <button type="button" onClick={next} className="btn-primary px-7 py-3.5 text-base">
-                  {index + 1 >= facts.length ? 'See my results' : 'Next fact'}
-                  <IconArrowRight className="h-5 w-5" />
+              {questionCompleted ? (
+                <button
+                  ref={nextButtonRef}
+                  type="button"
+                  onClick={next}
+                  className="btn-primary min-h-[64px] w-full px-10 py-4 text-xl focus:outline-none focus:ring-4 focus:ring-gold-300 sm:w-auto"
+                >
+                  {index + 1 >= facts.length ? 'See my results →' : 'Next question →'}
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={check}
                   disabled={!input.trim()}
-                  className="btn-primary px-7 py-3.5 text-base"
+                  className="btn-primary min-h-[64px] w-full px-10 py-4 text-xl focus:outline-none focus:ring-4 focus:ring-gold-300 disabled:shadow-none sm:w-auto"
                 >
-                  <IconCheck className="h-5 w-5" />
-                  Check my answer
+                  <IconCheck className="h-6 w-6" />
+                  {feedback?.kind === 'wrong' ? 'Try again — submit answer' : 'Submit answer'}
                 </button>
               )}
               <button
