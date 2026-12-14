@@ -1,5 +1,6 @@
 import type { Skill } from './types';
 import { gradeNumber } from './teacher';
+import { getTaughtFacts, type LessonFact } from './lessons';
 
 /* ---------------------------------------------------------------------------
    Workbook practice generator.
@@ -681,6 +682,9 @@ function mathQuestion(skill: Skill, grade: number): PracticeQuestion {
 }
 
 /* ===========================================================================
+   LEGACY BANKS — retained for reference only. Content-subject practice
+   no longer draws from these (teach-then-test alignment: questions are
+   generated from the lesson's taught facts instead).
    READING / LANGUAGE ARTS — built-in banks keyed by domain/keywords
 =========================================================================== */
 
@@ -827,7 +831,7 @@ const researchBank: BankItem[] = [
   () => choiceQ('Which is an opinion, not a fact?', 'Pizza is the best food.', ['Pizza has cheese.', 'Pizza is baked in an oven.', 'Pizza comes in slices.'], 'Opinions cannot be proven true for everyone.', '"Best" is a matter of opinion.'),
 ];
 
-function elaQuestion(skill: Skill, grade: number): PracticeQuestion {
+export function elaQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
   const has = (...words: string[]) => words.some((w) => text.includes(w));
 
@@ -953,7 +957,7 @@ const sciencePracticesBank: BankItem[] = [
   () => choiceQ('Observations using your senses are called…', 'qualitative observations', ['measurements only', 'conclusions', 'variables'], 'Color, texture, and smell are examples.', 'Sense-based observations are qualitative.'),
 ];
 
-function scienceQuestion(skill: Skill, grade: number): PracticeQuestion {
+export function scienceQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
   const has = (...words: string[]) => words.some((w) => text.includes(w));
 
@@ -1025,7 +1029,7 @@ const economicsBank: BankItem[] = [
   () => choiceQ('Taxes are money people pay to the government to…', 'pay for public services like roads and schools', ['buy toys', 'fund businesses only', 'save in banks'], 'Public services need funding.', 'Taxes fund public services.'),
 ];
 
-function socialQuestion(skill: Skill, grade: number): PracticeQuestion {
+export function socialQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
   const has = (...words: string[]) => words.some((w) => text.includes(w));
 
@@ -1096,6 +1100,94 @@ function fallbackQuestion(skill: Skill, variant: number): PracticeQuestion {
   return variants[variant % variants.length]();
 }
 
+
+/* ===========================================================================
+   Teach-then-test alignment for content subjects.
+   Science, Social Studies, and Reading/Language Arts questions are
+   generated ONLY from the facts the AI Teacher lesson just taught for
+   this exact skill (see lessons.ts getTaughtFacts) — same vocabulary and
+   facts, varied wording. Never cold trivia the lesson did not cover.
+=========================================================================== */
+
+function factDistractors(facts: LessonFact[], fact: LessonFact, field: 'definition' | 'term' | 'example'): string[] {
+  return shuffle(facts.filter((f) => f.term !== fact.term).map((f) => f[field])).slice(0, 3);
+}
+
+function factQuestion(facts: LessonFact[], fact: LessonFact, template: number): PracticeQuestion {
+  const kind = template % 6;
+  if (kind === 0) {
+    return choiceQ(
+      `What does "${fact.term}" mean?`,
+      fact.definition,
+      factDistractors(facts, fact, 'definition'),
+      `Remember the lesson: think about "${fact.term}" and its example — ${fact.example}.`,
+      `"${fact.term}" means: ${fact.definition}`,
+    );
+  }
+  if (kind === 1) {
+    return choiceQ(
+      `Which word means: ${fact.definition}?`,
+      fact.term,
+      factDistractors(facts, fact, 'term'),
+      `The lesson example was: ${fact.example}.`,
+      `That is the meaning of "${fact.term}".`,
+    );
+  }
+  if (kind === 2 && fact.example) {
+    return choiceQ(
+      `Which of these is an example of ${fact.term}?`,
+      fact.example,
+      factDistractors(facts, fact, 'example'),
+      `Recall the lesson definition: ${fact.term} — ${fact.definition}.`,
+      `"${fact.example}" is an example of ${fact.term}.`,
+    );
+  }
+  if (kind === 3 && fact.nonExample) {
+    return choiceQ(
+      `Which of these is NOT an example of ${fact.term}?`,
+      fact.nonExample,
+      [fact.example, ...factDistractors(facts, fact, 'example').slice(0, 2)],
+      `The lesson said ${fact.term} means: ${fact.definition}.`,
+      `"${fact.nonExample}" is not an example of ${fact.term}.`,
+    );
+  }
+  if (kind === 4) {
+    return textQ(
+      `Type the word that means: ${fact.definition}`,
+      fact.term,
+      `It starts with "${fact.term.charAt(0)}". Lesson example: ${fact.example}.`,
+      `The word is "${fact.term}".`,
+      [fact.term.replace(/\s*\(.*?\)\s*/g, '').trim()],
+    );
+  }
+  return choiceQ(
+    `Which statement about ${fact.term} is true?`,
+    `${fact.term}: ${fact.definition}`,
+    factDistractors(facts, fact, 'definition').map((d) => `${fact.term}: ${d}`),
+    `Think back to the key facts in your lesson.`,
+    `True statement: ${fact.term} — ${fact.definition}. Example: ${fact.example}.`,
+  );
+}
+
+/** 10 aligned questions cycling facts × templates, unique by prompt. */
+function taughtFactsSet(skill: Skill, count: number): PracticeQuestion[] {
+  const facts = getTaughtFacts(skill).filter((f) => f.term && f.definition);
+  const questions: PracticeQuestion[] = [];
+  const seen = new Set<string>();
+  let guard = 0;
+  while (questions.length < count && guard < count * 40 && facts.length > 0) {
+    guard += 1;
+    const idx = questions.length;
+    const fact = facts[idx % facts.length];
+    const template = Math.floor(idx / facts.length) + (idx % 2);
+    const candidate = factQuestion(facts, fact, template + guard % 3);
+    if (seen.has(candidate.prompt)) continue;
+    seen.add(candidate.prompt);
+    questions.push(candidate);
+  }
+  return questions;
+}
+
 /* ===========================================================================
    Public entry point
 =========================================================================== */
@@ -1112,6 +1204,11 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
   let fallbackVariant = 0;
   let guard = 0;
 
+  // Content subjects: questions come only from the lesson's taught facts.
+  if (skill.subject !== 'Math') {
+    questions.push(...taughtFactsSet(skill, count));
+  }
+
   while (questions.length < count && guard < count * 30) {
     guard += 1;
     let candidate: PracticeQuestion;
@@ -1119,16 +1216,8 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
       case 'Math':
         candidate = mathQuestion(skill, grade);
         break;
-      case 'Reading / Language Arts':
-        candidate = elaQuestion(skill, grade);
-        break;
-      case 'Science':
-        candidate = scienceQuestion(skill, grade);
-        break;
-      case 'Social Studies':
-        candidate = socialQuestion(skill, grade);
-        break;
       default:
+        // Top-up only if taught-facts generation ever runs dry.
         candidate = fallbackQuestion(skill, fallbackVariant++);
     }
     if (seen.has(candidate.prompt)) continue;
