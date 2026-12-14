@@ -200,3 +200,28 @@ insert into public.skills (id, subject, name, prerequisite_skill_id, next_skill_
   ('00000000-0000-0000-0000-000000000027','Social Studies','Government', '00000000-0000-0000-0000-000000000026', '00000000-0000-0000-0000-000000000028', 4),
   ('00000000-0000-0000-0000-000000000028','Social Studies','Economics', '00000000-0000-0000-0000-000000000027', null, 5)
 on conflict (id) do nothing;
+
+-- ---------------------------------------------------------------------------
+-- Data API grants (IMPORTANT).
+-- New Supabase projects do NOT automatically grant table access to the
+-- `authenticated` role for tables created in the SQL editor. Without these
+-- grants the app gets "permission denied for table ..." even with correct
+-- RLS policies. Family data is full CRUD (still fenced by RLS above);
+-- the skills catalog is read-only for signed-in users.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to authenticated;
+
+grant select, insert, update, delete on
+  public.profiles,
+  public.students,
+  public.attendance_records,
+  public.gradebook_entries,
+  public.student_skills,
+  public.skill_history
+to authenticated;
+
+grant select on public.skills to authenticated;
+
+-- Future tables created by this role inherit access automatically.
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to authenticated;

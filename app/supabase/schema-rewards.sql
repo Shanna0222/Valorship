@@ -145,3 +145,25 @@ on conflict (id) do update set
   rarity = excluded.rarity,
   style = excluded.style,
   sort_order = excluded.sort_order;
+
+-- ---------------------------------------------------------------------------
+-- Data API grants (IMPORTANT).
+-- New Supabase projects do NOT automatically grant table access to the
+-- `authenticated` role for tables created in the SQL editor. Without these
+-- grants the app gets "permission denied for table ..." even with correct
+-- RLS policies. Family data is full CRUD (still fenced by RLS above);
+-- the reward catalog is read-only for signed-in users.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to authenticated;
+
+grant select, insert, update, delete on
+  public.student_unlocks,
+  public.student_loadout,
+  public.coin_ledger
+to authenticated;
+
+grant select on public.reward_items to authenticated;
+
+-- Future tables created by this role inherit access automatically.
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to authenticated;
