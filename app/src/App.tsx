@@ -11,6 +11,7 @@ import Gradebook from './pages/Gradebook';
 import Skills from './pages/Skills';
 import Reports from './pages/Reports';
 import Rewards from './pages/Rewards';
+import Teacher from './pages/Teacher';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, configured } = useAuth();
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="gradebook" element={<Gradebook />} />
         <Route path="skills" element={<Skills />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="teacher" element={<Teacher />} />
         <Route path="rewards" element={<Rewards />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
