@@ -1,0 +1,483 @@
+import { useMemo, useRef, useState } from 'react';
+import { supabase } from '../../lib/supabaseClient';
+import { awardCoins } from '../../lib/rewards';
+import { IconArrowRight, IconCheck, IconSparkle, ValorCoin } from '../ui';
+import DrawingBoard from './DrawingBoard';
+import type { Skill } from '../../lib/types';
+
+/* ---------------------------------------------------------------------------
+   Multiplication tab: interactive 1–12 times-table chart plus a practice
+   mode (choose a table or mixed) with typed answers, instant checking,
+   streaks, and Valor Coins consistent with workbook practice sessions
+   (+2 per first-try correct, capped at 20, saved as evidence).
+--------------------------------------------------------------------------- */
+
+const TABLES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const QUESTION_COUNT = 10;
+const COINS_PER_FIRST_TRY = 2;
+const COIN_SESSION_CAP = 20;
+
+interface Fact {
+  a: number;
+  b: number;
+}
+
+function makeFacts(table: number | 'mixed'): Fact[] {
+  const facts: Fact[] = [];
+  const seen = new Set<string>();
+  let guard = 0;
+  while (facts.length < QUESTION_COUNT && guard < 200) {
+    guard += 1;
+    const a = table === 'mixed' ? 2 + Math.floor(Math.random() * 11) : table;
+    const b = 2 + Math.floor(Math.random() * 11);
+    const key = `${a}x${b}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    facts.push({ a, b });
+  }
+  return facts;
+}
+
+export default function MultiplicationTab({
+  studentId,
+  studentName,
+  userId,
+  gradeBand,
+  skills,
+  onCoinsAwarded,
+}: {
+  studentId: string;
+  studentName: string;
+  userId: string;
+  gradeBand: string;
+  skills: Skill[];
+  onCoinsAwarded: (amount: number, message: string) => void;
+}) {
+  const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 6, col: 7 });
+  const [tableChoice, setTableChoice] = useState<number | 'mixed'>('mixed');
+  const [showBoard, setShowBoard] = useState(false);
+
+  // Practice state
+  const [facts, setFacts] = useState<Fact[]>([]);
+  const [index, setIndex] = useState(0);
+  const [input, setInput] = useState('');
+  const [attempts, setAttempts] = useState(0);
+  const [feedback, setFeedback] = useState<{ kind: 'correct' | 'wrong' | 'revealed'; message: string } | null>(null);
+  const [streak, setStreak] = useState(0);
+  const [bestStreak, setBestStreak] = useState(0);
+  const [firstTryCorrect, setFirstTryCorrect] = useState(0);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [finished, setFinished] = useState(false);
+  const [coinsEarned, setCoinsEarned] = useState(0);
+  const finishedRef = useRef(false);
+
+  const practicing = facts.length > 0 && !finished;
+  const current = facts[index];
+
+  /** Catalog skill to attach practice evidence to (grade-level multiplication). */
+  const evidenceSkill = useMemo(() => {
+    const math = skills.filter((s) => s.subject === 'Math');
+    return (
+      math.find(
+        (s) => s.grade_band === gradeBand && s.name.toLowerCase().includes('multiplication'),
+      ) ??
+      math.find((s) => s.name.toLowerCase().includes('multiplication')) ??
+      null
+    );
+  }, [skills, gradeBand]);
+
+  function startPractice() {
+    setFacts(makeFacts(tableChoice));
+    setIndex(0);
+    setInput('');
+    setAttempts(0);
+    setFeedback(null);
+    setStreak(0);
+    setBestStreak(0);
+    setFirstTryCorrect(0);
+    setCorrectCount(0);
+    setCoinsEarned(0);
+    setFinished(false);
+    finishedRef.current = false;
+  }
+
+  function check() {
+    if (!current || feedback?.kind === 'correct' || feedback?.kind === 'revealed') return;
+    const value = Number(input.replace(/[,\s]/g, ''));
+    if (input.trim() === '' || Number.isNaN(value)) return;
+    const answer = current.a * current.b;
+    if (value === answer) {
+      if (attempts === 0) {
+        setFirstTryCorrect((n) => n + 1);
+        const nextStreak = streak + 1;
+        setStreak(nextStreak);
+        setBestStreak((best) => Math.max(best, nextStreak));
+      }
+      setCorrectCount((n) => n + 1);
+      setFeedback({
+        kind: 'correct',
+        message:
+          attempts === 0 && streak + 1 >= 3
+            ? `Yes! ${current.a} × ${current.b} = ${answer}. That's ${streak + 1} in a row — you're on fire! 🔥`
+            : `Yes! ${current.a} × ${current.b} = ${answer}.`,
+      });
+      return;
+    }
+    const nextAttempts = attempts + 1;
+    setAttempts(nextAttempts);
+    setStreak(0);
+    if (nextAttempts >= 2) {
+      setFeedback({
+        kind: 'revealed',
+        message: `Good try! ${current.a} × ${current.b} = ${answer}. Picture ${current.a} groups of ${current.b} on the drawing board.`,
+      });
+    } else {
+      setFeedback({
+        kind: 'wrong',
+        message: `Not quite. Hint: skip-count by ${current.b}, ${current.a} times — or draw ${current.a} groups of ${current.b}.`,
+      });
+    }
+  }
+
+  async function finish(finalCorrect: number, finalFirstTry: number) {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    setFinished(true);
+
+    const total = facts.length || QUESTION_COUNT;
+    // Save as practice evidence against the multiplication skill, if found.
+    if (supabase && evidenceSkill) {
+      await supabase.from('practice_sessions').insert({
+        parent_id: userId,
+        student_id: studentId,
+        skill_id: evidenceSkill.id,
+        subject: 'Math',
+        total,
+        correct: finalCorrect,
+        score_pct: Math.round((finalCorrect / total) * 1000) / 10,
+      });
+    }
+
+    const coins = Math.min(COIN_SESSION_CAP, finalFirstTry * COINS_PER_FIRST_TRY);
+    if (coins > 0) {
+      const award = await awardCoins(
+        userId,
+        studentId,
+        coins,
+        `Multiplication practice (${tableChoice === 'mixed' ? 'mixed tables' : `${tableChoice}s`}, ${finalCorrect}/${total})`,
+      );
+      if (award.balance !== null) {
+        setCoinsEarned(coins);
+        onCoinsAwarded(
+          coins,
+          `${studentName} earned coins in multiplication practice — ${award.balance} saved up.`,
+        );
+      }
+    }
+  }
+
+  function next() {
+    if (index + 1 >= facts.length) {
+      finish(correctCount, firstTryCorrect);
+      return;
+    }
+    setIndex(index + 1);
+    setInput('');
+    setAttempts(0);
+    setFeedback(null);
+  }
+
+  const cellClass = (row: number, col: number) => {
+    const isSelected = selected.row === row && selected.col === col;
+    const inCross = selected.row === row || selected.col === col;
+    if (isSelected) return 'bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 font-extrabold shadow-gold scale-110 z-10';
+    if (inCross) return 'bg-gold-100 text-navy-900 font-bold';
+    return row === col
+      ? 'bg-cream-100 text-navy-700 font-semibold hover:bg-gold-50'
+      : 'bg-white text-navy-600 hover:bg-gold-50';
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Interactive chart ------------------------------------------------- */}
+      <section className="card animate-fade-up overflow-hidden">
+        <div className="navy-panel px-6 py-6 text-white sm:px-8">
+          <div className="relative flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-gold-200">
+                Multiplication table
+              </p>
+              <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                Tap a square, see the fact
+              </h2>
+            </div>
+            <div className="rounded-3xl border border-white/15 bg-white/10 px-6 py-3.5 text-center backdrop-blur-sm">
+              <span className="font-display text-3xl font-bold tracking-tight">
+                {selected.row} × {selected.col} ={' '}
+                <span className="gold-text">{selected.row * selected.col}</span>
+              </span>
+              <span className="block text-[13px] text-navy-100">
+                {selected.row} groups of {selected.col}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto px-4 py-5 sm:px-6">
+          <table className="mx-auto border-separate" style={{ borderSpacing: 3 }} aria-label="Multiplication table 1 to 12">
+            <thead>
+              <tr>
+                <th className="h-9 w-9 rounded-xl bg-navy-900 font-display text-sm font-bold text-gold-300 sm:h-11 sm:w-11">
+                  ×
+                </th>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((col) => (
+                  <th key={col} className="p-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelected((s) => ({ ...s, col }));
+                        if (col >= 2) setTableChoice(col);
+                      }}
+                      aria-label={`Column ${col}`}
+                      className={`h-9 w-9 rounded-xl font-display text-sm font-bold transition sm:h-11 sm:w-11 sm:text-base ${
+                        selected.col === col
+                          ? 'bg-gold-500 text-navy-950 shadow-gold'
+                          : 'bg-navy-900 text-white hover:bg-royal-700'
+                      }`}
+                    >
+                      {col}
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: 12 }, (_, i) => i + 1).map((row) => (
+                <tr key={row}>
+                  <th className="p-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelected((s) => ({ ...s, row }));
+                        if (row >= 2) setTableChoice(row);
+                      }}
+                      aria-label={`Row ${row}`}
+                      className={`h-9 w-9 rounded-xl font-display text-sm font-bold transition sm:h-11 sm:w-11 sm:text-base ${
+                        selected.row === row
+                          ? 'bg-gold-500 text-navy-950 shadow-gold'
+                          : 'bg-navy-900 text-white hover:bg-royal-700'
+                      }`}
+                    >
+                      {row}
+                    </button>
+                  </th>
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((col) => (
+                    <td key={col} className="p-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelected({ row, col })}
+                        aria-label={`${row} times ${col} equals ${row * col}`}
+                        aria-pressed={selected.row === row && selected.col === col}
+                        className={`relative h-9 w-9 rounded-xl text-[13px] transition duration-150 sm:h-11 sm:w-11 sm:text-[15px] ${cellClass(row, col)}`}
+                      >
+                        {row * col}
+                      </button>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-3 text-center text-sm text-navy-500">
+            The gold row and column meet at your fact. Notice the matching facts across the
+            diagonal — {selected.row} × {selected.col} and {selected.col} × {selected.row} are
+            the same!
+          </p>
+        </div>
+      </section>
+
+      {/* Practice mode ------------------------------------------------------ */}
+      <section className="card animate-fade-up px-6 py-6 sm:px-8" style={{ animationDelay: '120ms' }}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="section-title">Multiplication practice</h3>
+            <p className="mt-1 text-sm text-navy-500">
+              {QUESTION_COUNT} facts · type your answer · +{COINS_PER_FIRST_TRY} Valor Coins
+              per first-try correct (up to {COIN_SESSION_CAP})
+            </p>
+          </div>
+          {practicing && (
+            <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
+              <IconSparkle className="h-3.5 w-3.5" />
+              Streak: {streak}
+              {bestStreak > 1 ? ` · best ${bestStreak}` : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="Choose a times table">
+          <button
+            type="button"
+            onClick={() => setTableChoice('mixed')}
+            aria-pressed={tableChoice === 'mixed'}
+            className={`chip-filter min-h-[44px] px-4 ${
+              tableChoice === 'mixed'
+                ? 'bg-navy-900 text-white shadow-soft'
+                : 'border border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+            }`}
+          >
+            Mixed
+          </button>
+          {TABLES.map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTableChoice(t)}
+              aria-pressed={tableChoice === t}
+              className={`chip-filter min-h-[44px] px-4 ${
+                tableChoice === t
+                  ? 'bg-navy-900 text-white shadow-soft'
+                  : 'border border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+              }`}
+            >
+              {t}s
+            </button>
+          ))}
+        </div>
+
+        {!practicing && !finished && (
+          <button type="button" onClick={startPractice} className="btn-primary mt-6 px-7 py-3.5 text-base">
+            Start {tableChoice === 'mixed' ? 'mixed' : `${tableChoice}s`} practice
+            <IconArrowRight className="h-5 w-5" />
+          </button>
+        )}
+
+        {practicing && current && (
+          <div aria-live="polite">
+            <div className="mt-6">
+              <div className="flex items-center justify-between text-sm font-semibold text-navy-600">
+                <span>
+                  Fact {index + 1} of {facts.length}
+                </span>
+                <span>{correctCount} correct</span>
+              </div>
+              <div className="mt-2 h-3.5 overflow-hidden rounded-full bg-navy-50 ring-1 ring-inset ring-navy-100">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-gold-300 to-gold-500 transition-all duration-500"
+                  style={{ width: `${((index + (feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? 1 : 0)) / facts.length) * 100}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="mt-7 flex flex-wrap items-center gap-4">
+              <p className="font-display text-5xl font-bold tracking-tight text-navy-900 sm:text-6xl">
+                {current.a} × {current.b} =
+              </p>
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    if (feedback?.kind === 'correct' || feedback?.kind === 'revealed') next();
+                    else check();
+                  }
+                }}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="?"
+                aria-label={`Answer for ${current.a} times ${current.b}`}
+                disabled={feedback?.kind === 'correct' || feedback?.kind === 'revealed'}
+                className="input mt-0 min-h-[72px] w-36 rounded-3xl px-4 text-center font-display text-4xl font-bold disabled:opacity-70"
+              />
+            </div>
+
+            {feedback && (
+              <div
+                role="status"
+                className={`mt-6 rounded-3xl border px-5 py-4 text-[16px] font-medium leading-relaxed ${
+                  feedback.kind === 'correct'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : feedback.kind === 'revealed'
+                      ? 'border-sky-200 bg-sky-50 text-sky-900'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                {feedback.message}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-wrap gap-3">
+              {feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? (
+                <button type="button" onClick={next} className="btn-primary px-7 py-3.5 text-base">
+                  {index + 1 >= facts.length ? 'See my results' : 'Next fact'}
+                  <IconArrowRight className="h-5 w-5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={check}
+                  disabled={!input.trim()}
+                  className="btn-primary px-7 py-3.5 text-base"
+                >
+                  <IconCheck className="h-5 w-5" />
+                  Check my answer
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowBoard((v) => !v)}
+                aria-pressed={showBoard}
+                className="btn-ghost px-6 py-3.5 text-base"
+              >
+                {showBoard ? 'Hide drawing board' : '✏️ Drawing board'}
+              </button>
+            </div>
+
+            {showBoard && (
+              <div className="mt-6">
+                <DrawingBoard
+                  suggestedGroups={current.a}
+                  groupHint={`Stamp ${current.a} groups, then put ${current.b} dots in each group to find ${current.a} × ${current.b}.`}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {finished && (
+          <div className="mt-6 rounded-3xl border border-gold-200 bg-gold-50 px-6 py-6 text-center">
+            <p className="font-display text-5xl font-bold tracking-tight text-navy-900">
+              {correctCount}
+              <span className="text-gold-600">/{facts.length}</span>
+            </p>
+            <p className="mt-2 text-lg text-navy-700">
+              {correctCount >= 9
+                ? `Times-table superstar, ${studentName}! 🌟`
+                : correctCount >= 7
+                  ? `Great work, ${studentName}!`
+                  : `Good practice, ${studentName} — every round makes the facts faster.`}
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <span className="pill bg-white text-navy-700 ring-navy-100">
+                Best streak: {bestStreak}
+              </span>
+              <span className="pill bg-white text-navy-700 ring-navy-100">
+                {firstTryCorrect} first-try
+              </span>
+              {coinsEarned > 0 && (
+                <span className="pill bg-white text-gold-700 ring-gold-300">
+                  <ValorCoin className="h-4 w-4" /> +{coinsEarned} Valor Coins
+                </span>
+              )}
+            </div>
+            <button type="button" onClick={startPractice} className="btn-primary mt-6 px-7 py-3.5 text-base">
+              Practice again
+              <IconArrowRight className="h-5 w-5" />
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
