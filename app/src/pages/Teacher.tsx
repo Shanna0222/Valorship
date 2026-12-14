@@ -27,6 +27,7 @@ import {
   ValorCoin,
 } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
+import { postGrades } from '../lib/gradebook';
 import {
   getEnglishVoices,
   isSpeechSupported,
@@ -58,8 +59,8 @@ import {
    AI Teacher + student workbook.
    The teacher recommends the next skill, teaches a short lesson, then the
    student practices in their workbook and types/selects answers with
-   instant feedback. Practice is evidence only: it never changes a grade,
-   and mastery still requires the parent's explicit approval.
+   instant feedback. The teacher posts the grade to the gradebook
+   automatically; mastery still requires the parent's explicit approval.
 --------------------------------------------------------------------------- */
 
 const PRACTICE_COUNT = 10;
@@ -195,6 +196,7 @@ export default function Teacher() {
   const [correctCount, setCorrectCount] = useState(0);
   const [coinsEarned, setCoinsEarned] = useState(0);
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  const [gradePosted, setGradePosted] = useState<string | null>(null);
   const [savingLevel, setSavingLevel] = useState(false);
   const [masteredNow, setMasteredNow] = useState(false);
   const finishedRef = useRef(false);
@@ -336,6 +338,7 @@ export default function Teacher() {
     setCorrectCount(0);
     setCoinsEarned(0);
     setSaveNote(null);
+    setGradePosted(null);
     setMasteredNow(false);
     finishedRef.current = false;
   }
@@ -375,6 +378,7 @@ export default function Teacher() {
     setCorrectCount(0);
     setCoinsEarned(0);
     setSaveNote(null);
+    setGradePosted(null);
     setMasteredNow(false);
     finishedRef.current = false;
     setPhase('practice');
@@ -544,7 +548,28 @@ export default function Teacher() {
     const total = questions.length || PRACTICE_COUNT;
     const scorePct = Math.round((finalCorrect / total) * 1000) / 10;
 
-    // Save the evidence (never changes grades or mastery by itself).
+    // Teacher posts the grade straight to the gradebook — no confirm step.
+    // Mastery stays parent-only (buttons below).
+    const gradeErr = await postGrades([
+      {
+        parentId: user.id,
+        studentId: selectedStudent,
+        subject: activeSkill.subject,
+        assignmentName: `${activeSkill.name} practice`,
+        score: finalCorrect,
+        pointsPossible: total,
+        notes: `AI Teacher${activeSkill.skill_code ? ` · ${activeSkill.skill_code}` : ''} · ${Math.round(scorePct)}%`,
+      },
+    ]);
+    if (gradeErr) {
+      setSaveNote(`Grade could not be posted to the gradebook: ${gradeErr}`);
+    } else {
+      setGradePosted(
+        `Posted to gradebook: ${finalCorrect}/${total} (${Math.round(scorePct)}%)`,
+      );
+    }
+
+    // Save the evidence too.
     if (supabase) {
       const { error: insertErr } = await supabase.from('practice_sessions').insert({
         parent_id: user.id,
@@ -556,8 +581,10 @@ export default function Teacher() {
         score_pct: scorePct,
       });
       if (insertErr) {
-        setSaveNote(
-          'This practice could not be saved to history yet — run supabase/schema-teacher.sql in your Supabase SQL editor, then practice again.',
+        setSaveNote((prev) =>
+          prev
+            ? `${prev} Practice history also could not be saved yet.`
+            : 'This practice could not be saved to history yet — run supabase/schema-teacher.sql in your Supabase SQL editor, then practice again.',
         );
       } else {
         reloadSessions();
@@ -685,7 +712,7 @@ export default function Teacher() {
       <PageHeader
         eyebrow="AI Teacher + workbook"
         title="AI Teacher"
-        subtitle="Your teacher picks the next skill, teaches a short lesson, then your student practices in their workbook and types in their answers. You always approve mastery — practice never changes a grade."
+        subtitle="Your teacher picks the next skill, teaches a short lesson, then your student practices in their workbook and types in their answers. Grades post to the gradebook automatically — you decide mastery."
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
@@ -1443,10 +1470,16 @@ export default function Teacher() {
                     <p className="text-[16px] leading-relaxed text-navy-700">
                       <span className="font-bold text-navy-900">{activeSkill.name}</span> ·{' '}
                       {activeSkill.subject}
-                      {activeSkill.skill_code ? ` · ${activeSkill.skill_code}` : ''}. This
-                      practice is saved as evidence of {studentName}'s work. It does not
-                      change any grade — mastery is always your call as the parent.
+                      {activeSkill.skill_code ? ` · ${activeSkill.skill_code}` : ''}.
                     </p>
+                    {gradePosted && (
+                      <div className="alert-success mt-4">
+                        <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
+                        <span>
+                          {gradePosted}. Grades post automatically — you decide mastery.
+                        </span>
+                      </div>
+                    )}
                     {saveNote && <div className="alert-error mt-4">{saveNote}</div>}
 
                     {masteredNow ? (

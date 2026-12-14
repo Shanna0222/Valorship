@@ -6,6 +6,7 @@ import SetupNotice from '../components/SetupNotice';
 import { Avatar, CoinToast, EmptyState, IconGradebook, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import { SUBJECTS, letterGrade, percentage, type GradebookEntry, type Subject } from '../lib/types';
+import { gradeSourceTag } from '../lib/gradebook';
 
 const SUBJECT_STYLES: Record<Subject, { pill: string; bar: string; dot: string }> = {
   Math: { pill: 'bg-indigo-50 text-indigo-700 ring-indigo-200', bar: 'from-indigo-500 to-royal-600', dot: 'bg-indigo-500' },
@@ -353,7 +354,14 @@ export default function Gradebook() {
                               </span>
                             </span>
                           </td>
-                          <td className="font-semibold text-navy-900">{e.assignment_name}</td>
+                          <td className="font-semibold text-navy-900">
+                            {e.assignment_name}
+                            {gradeSourceTag(e.assignment_name, e.notes) && (
+                              <span className="pill ml-2 bg-gold-50 text-gold-700 ring-gold-300">
+                                {gradeSourceTag(e.assignment_name, e.notes)}
+                              </span>
+                            )}
+                          </td>
                           <td>
                             <span className={`pill whitespace-nowrap ${SUBJECT_STYLES[e.subject].pill}`}>
                               {e.subject}
