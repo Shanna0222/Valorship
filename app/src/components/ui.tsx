@@ -157,6 +157,19 @@ export const IconBook = base(
   </>,
 );
 
+export const IconSpeaker = base(
+  <>
+    <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />
+    <path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.4 7.4 0 0 1 0 10.4" />
+  </>,
+);
+
+export const IconStop = base(
+  <>
+    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+  </>,
+);
+
 export const IconHeart = base(
   <path d="M12 20.3S4 15.6 4 9.9A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.9c0 5.7-8 10.4-8 10.4Z" />,
 );
