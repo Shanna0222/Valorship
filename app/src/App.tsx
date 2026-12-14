@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import Layout from './components/Layout';
+import { LoadingState } from './components/ui';
 import { useAuth } from './context/AuthContext';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -13,7 +14,11 @@ import Reports from './pages/Reports';
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, configured } = useAuth();
   if (loading) {
-    return <div className="p-10 text-center text-navy-600">Loading Valorship…</div>;
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <LoadingState label="Loading Valorship…" />
+      </div>
+    );
   }
   // When Supabase is not configured yet, let pages render so they can show
   // the friendly setup notice instead of a dead end.
