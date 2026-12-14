@@ -5,6 +5,7 @@ import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import { Avatar, EmptyState, IconPlus, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import type { RewardWorld, Student } from '../lib/types';
+import BreakManager from '../components/BreakManager';
 
 export default function Students() {
   const { user, configured } = useAuth();
@@ -225,6 +226,8 @@ export default function Students() {
           </ul>
         )}
       </section>
+
+      {user && <BreakManager userId={user.id} students={students} />}
     </div>
   );
 }

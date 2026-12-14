@@ -7,6 +7,8 @@ import SetupNotice from '../components/SetupNotice';
 import { Avatar, CoinToast, EmptyState, IconCalendar, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import { ATTENDANCE_STATUSES, type AttendanceRecord, type AttendanceStatus } from '../lib/types';
+import BreakBanner from '../components/BreakBanner';
+import { breakForStudent, fetchBreaks, parseDateString, type SchoolBreak } from '../lib/breaks';
 
 const statusStyles: Record<AttendanceStatus, { pill: string; dot: string }> = {
   Present: { pill: 'bg-emerald-50 text-emerald-700 ring-emerald-200', dot: 'bg-emerald-500' },
@@ -41,6 +43,7 @@ export default function Attendance() {
   });
   const [busy, setBusy] = useState(false);
   const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
+  const [breaks, setBreaks] = useState<SchoolBreak[]>([]);
 
   const reload = useCallback(async () => {
     if (!supabase || !user) {
@@ -60,6 +63,7 @@ export default function Attendance() {
 
   useEffect(() => {
     reload();
+    fetchBreaks().then(({ breaks: loaded }) => setBreaks(loaded));
   }, [reload]);
 
   useEffect(() => {
@@ -146,6 +150,7 @@ export default function Attendance() {
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
+      <BreakBanner />
       {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
 
       {studentsLoading ? (
@@ -211,6 +216,34 @@ export default function Attendance() {
                   <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="input" placeholder="Anything worth remembering about today…" />
                 </label>
               </div>
+
+              {(() => {
+                const breakOnDate = form.student_id
+                  ? breakForStudent(breaks, form.student_id, parseDateString(form.date))
+                  : null;
+                return breakOnDate ? (
+                  <div className="mt-6 rounded-2xl bg-gold-50 px-5 py-4 ring-1 ring-gold-200">
+                    <p className="text-[15px] leading-relaxed text-navy-800">
+                      🎄 This date is during <strong>{breakOnDate.name}</strong> — a break day.
+                      It should not count against your student. Log it as Excused with a break
+                      note, or just skip logging break days.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          status: 'Excused',
+                          notes: f.notes || `${breakOnDate.name} — school break`,
+                        }))
+                      }
+                      className="btn-ghost btn-sm mt-3 min-h-[44px] px-4"
+                    >
+                      Mark Excused — {breakOnDate.name}
+                    </button>
+                  </div>
+                ) : null;
+              })()}
 
               <div className="mt-6 flex flex-wrap items-center gap-4">
                 <button type="submit" disabled={busy} className="btn-primary">
@@ -289,7 +322,14 @@ export default function Attendance() {
                               </span>
                             </span>
                           </td>
-                          <td><StatusPill status={r.status} /></td>
+                          <td>
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <StatusPill status={r.status} />
+                              {breakForStudent(breaks, r.student_id, parseDateString(r.date)) && (
+                                <span className="pill bg-gold-50 text-gold-700 ring-gold-200">Break day</span>
+                              )}
+                            </span>
+                          </td>
                           <td className="text-navy-600">{[r.activity, r.notes].filter(Boolean).join(' — ') || '—'}</td>
                           <td className="text-right">
                             <button

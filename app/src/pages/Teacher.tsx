@@ -5,6 +5,10 @@ import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import DrawingBoard from '../components/teacher/DrawingBoard';
 import MultiplicationTab from '../components/teacher/MultiplicationTab';
+import LessonVisual from '../components/teacher/LessonVisual';
+import FridayTest from '../components/teacher/FridayTest';
+import BreakBanner from '../components/BreakBanner';
+import { breakForStudent, fetchBreaks, formatResumeDate, type SchoolBreak } from '../lib/breaks';
 import {
   Avatar,
   CoinToast,
@@ -34,12 +38,8 @@ import {
   speak,
   stopSpeaking,
 } from '../lib/speech';
-import {
-  lessonOpener,
-  lessonSteps,
-  normalizeGrade,
-  recommendQueue,
-} from '../lib/teacher';
+import { normalizeGrade, recommendQueue } from '../lib/teacher';
+import { generateLesson } from '../lib/lessons';
 import {
   checkAnswer,
   generatePracticeSet,
@@ -169,7 +169,10 @@ export default function Teacher() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
-  const [tab, setTab] = useState<'teacher' | 'multiplication'>('teacher');
+  const [tab, setTab] = useState<'teacher' | 'multiplication' | 'friday'>('teacher');
+  const [breaks, setBreaks] = useState<SchoolBreak[]>([]);
+  const [fridayOverride, setFridayOverride] = useState(false);
+  const [guidedState, setGuidedState] = useState<Record<number, 'hint' | 'answer'>>({});
   // Teacher voice (read-aloud) ----------------------------------------------
   const [autoRead, setAutoRead] = useState<boolean>(() => loadAutoRead());
   const [voiceURI, setVoiceURI] = useState<string | null>(() => loadVoiceURI());
@@ -199,6 +202,7 @@ export default function Teacher() {
   const answerInputRef = useRef<HTMLInputElement>(null);
 
   const student = students.find((s) => s.id === selectedStudent);
+  const activeBreak = student ? breakForStudent(breaks, student.id) : null;
   const studentName = student?.first_name ?? 'Student';
   const gradeBand = normalizeGrade(student?.grade_level);
 
@@ -277,6 +281,7 @@ export default function Teacher() {
   useEffect(() => {
     reloadStudentSkills();
     reloadSessions();
+    fetchBreaks().then(({ breaks: loaded }) => setBreaks(loaded));
   }, [reloadStudentSkills, reloadSessions]);
 
   const skillById = useMemo(() => new Map(skills.map((s) => [s.id, s])), [skills]);
@@ -293,6 +298,15 @@ export default function Teacher() {
 
   const activeLevel: MasteryLevel =
     studentSkills.find((ss) => ss.skill_id === activeSkill?.id)?.level ?? 'Not Introduced';
+
+  const lesson = useMemo(
+    () => (activeSkill ? generateLesson(activeSkill, studentName) : null),
+    [activeSkill, studentName],
+  );
+
+  useEffect(() => {
+    setGuidedState({});
+  }, [activeSkill?.id]);
 
   const searchResults = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -406,14 +420,7 @@ export default function Teacher() {
   }, [currentQuestion]);
 
   function lessonSpeechText(): string {
-    if (!activeSkill) return '';
-    const steps = lessonSteps(activeSkill, studentName)
-      .map((step, i) => `Step ${i + 1}. ${step}`)
-      .join(' ');
-    const goal = activeSkill.mastery_requirement
-      ? ` Your goal is: ${activeSkill.mastery_requirement}`
-      : '';
-    return `${lessonOpener(activeSkill, studentName)} ${steps}${goal} When you are ready, tap Start workbook practice.`;
+    return lesson?.speechText ?? '';
   }
 
   function questionSpeechText(question: PracticeQuestion): string {
@@ -682,6 +689,7 @@ export default function Teacher() {
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
+      <BreakBanner studentId={student?.id ?? null} studentName={student?.first_name} showUpcoming />
       {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
 
       {studentsLoading || loading ? (
@@ -737,6 +745,20 @@ export default function Teacher() {
               <span className="font-display text-lg font-bold leading-none">×</span>
               Multiplication table
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'friday'}
+              onClick={() => { stopTeacherVoice(); setTab('friday'); }}
+              className={`chip-filter inline-flex min-h-[48px] items-center gap-2 px-5 text-[15px] ${
+                tab === 'friday'
+                  ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
+                  : 'border border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+              } ${new Date().getDay() === 5 && tab !== 'friday' ? 'ring-4 ring-gold-300' : ''}`}
+            >
+              <IconCheck className="h-5 w-5" />
+              Friday Test{new Date().getDay() === 5 ? ' — today!' : ''}
+            </button>
           </div>
 
           {/* Student + subject controls ------------------------------------ */}
@@ -756,7 +778,7 @@ export default function Teacher() {
                   ))}
                 </select>
               </label>
-              <div className={tab === 'multiplication' ? 'hidden' : ''}>
+              <div className={tab !== 'teacher' ? 'hidden' : ''}>
                 <span className="label">Subject</span>
                 <div className="mt-1.5 flex flex-wrap gap-2">
                   {SUBJECTS.map((s) => (
@@ -843,7 +865,42 @@ export default function Teacher() {
             </div>
           </div>
 
-          {tab === 'multiplication' && student && user ? (
+          {tab === 'friday' && student && user && activeBreak && !fridayOverride ? (
+            <section className="card animate-fade-up mt-6 px-6 py-10 text-center sm:px-10" aria-label="Friday Test paused for break">
+              <p className="text-4xl" aria-hidden="true">🎄</p>
+              <h2 className="section-title mt-3">Friday Test is paused for {activeBreak.name}</h2>
+              <p className="mx-auto mt-2.5 max-w-xl text-[16px] leading-relaxed text-navy-600">
+                {student.first_name} is on break — no test this week. School resumes{' '}
+                {formatResumeDate(activeBreak)}, and the Friday Test picks back up with that
+                week's learning.
+              </p>
+              <button
+                type="button"
+                onClick={() => setFridayOverride(true)}
+                className="btn-ghost mt-6 min-h-[52px] px-6 py-3 text-base"
+              >
+                Do a review test anyway (just for fun)
+              </button>
+            </section>
+          ) : tab === 'friday' && student && user ? (
+            <div className="mt-6">
+              <FridayTest
+                student={student}
+                userId={user.id}
+                skills={skills}
+                studentSkills={studentSkills}
+                autoRead={autoRead}
+                voiceURI={voiceURI}
+                speechSupported={speechSupported}
+                onCoinsAwarded={(amount, message) => {
+                  setCoinToast({ amount, message });
+                  window.setTimeout(() => setCoinToast(null), 4800);
+                  reloadStudents();
+                }}
+                onEvidenceSaved={() => reloadSessions()}
+              />
+            </div>
+          ) : tab === 'multiplication' && student && user ? (
             <div className="mt-6">
               <MultiplicationTab
                 studentId={student.id}
@@ -898,30 +955,192 @@ export default function Teacher() {
                   </div>
 
                   <div className="px-6 py-6 sm:px-8">
-                    <p className="text-lg leading-relaxed text-navy-800">
-                      {lessonOpener(activeSkill, studentName)}
-                    </p>
-
-                    <ol className="mt-5 space-y-3">
-                      {lessonSteps(activeSkill, studentName).map((step, i) => (
-                        <li key={i} className="flex items-start gap-3.5">
-                          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-300 to-gold-500 font-display text-sm font-bold text-navy-950 shadow-gold">
-                            {i + 1}
-                          </span>
-                          <span className="pt-1 text-[17px] leading-relaxed text-navy-800">{step}</span>
-                        </li>
-                      ))}
-                    </ol>
-
-                    {activeSkill.mastery_requirement && (
-                      <div className="mt-6 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">
-                          Your goal
+                    {lesson && (
+                      <>
+                        {/* Hook */}
+                        <p className="text-lg leading-relaxed text-navy-800">{lesson.hook}</p>
+                        <p className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full bg-navy-900 px-4 py-2 text-[15px] font-bold text-white">
+                          <IconSparkle className="h-4 w-4 text-gold-300" />
+                          Strategy: {lesson.strategyName}
                         </p>
-                        <p className="mt-1.5 text-[16px] font-medium leading-relaxed text-navy-800">
-                          {activeSkill.mastery_requirement}
-                        </p>
-                      </div>
+
+                        {/* Vocabulary */}
+                        <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
+                          Words to know
+                        </h3>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          {lesson.vocabulary.map((vocab) => (
+                            <div key={vocab.word} className="rounded-2xl bg-cream-50 px-4 py-3.5 ring-1 ring-gold-100">
+                              <p className="font-bold capitalize text-navy-900">{vocab.word}</p>
+                              <p className="mt-0.5 text-[15px] leading-relaxed text-navy-600">{vocab.definition}</p>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Key facts (content subjects) */}
+                        {lesson.facts.length > lesson.vocabulary.length && (
+                          <>
+                            <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
+                              Key facts to learn
+                            </h3>
+                            <p className="mt-1 text-[15px] text-navy-500">
+                              Learn these first — your practice questions only ask about what this
+                              lesson teaches.
+                            </p>
+                            <ul className="mt-3 space-y-3">
+                              {lesson.facts.map((fact) => (
+                                <li key={fact.term} className="rounded-2xl border border-gold-100 bg-white px-4 py-3.5">
+                                  <p className="text-[16px] leading-relaxed text-navy-800">
+                                    <strong className="capitalize text-navy-900">{fact.term}:</strong>{' '}
+                                    {fact.definition}
+                                  </p>
+                                  <p className="mt-1 text-[15px] leading-relaxed text-navy-600">
+                                    <span className="font-bold text-emerald-700">Example:</span> {fact.example}
+                                    {fact.nonExample && (
+                                      <>
+                                        {' · '}
+                                        <span className="font-bold text-rose-600">Not an example:</span>{' '}
+                                        {fact.nonExample}
+                                      </>
+                                    )}
+                                  </p>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+
+                        {/* Teach it */}
+                        <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
+                          Let’s learn it
+                        </h3>
+                        <ol className="mt-3 space-y-3">
+                          {lesson.teachSteps
+                            .filter((step) => !lesson.facts.some((f) => step.startsWith(`${f.term}:`)))
+                            .map((step, i) => (
+                              <li key={i} className="flex items-start gap-3.5">
+                                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-300 to-gold-500 font-display text-sm font-bold text-navy-950 shadow-gold">
+                                  {i + 1}
+                                </span>
+                                <span className="pt-1 text-[17px] leading-relaxed text-navy-800">{step}</span>
+                              </li>
+                            ))}
+                        </ol>
+
+                        {/* Visual model */}
+                        {lesson.visual && (
+                          <div className="mt-6">
+                            <LessonVisual visual={lesson.visual} />
+                          </div>
+                        )}
+
+                        {/* Worked examples */}
+                        <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
+                          Watch me first
+                        </h3>
+                        <div className="mt-3 space-y-4">
+                          {lesson.workedExamples.map((example) => (
+                            <div key={example.title} className="rounded-3xl border border-navy-100 bg-navy-50/50 px-5 py-4">
+                              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-navy-500">
+                                {example.title}
+                              </p>
+                              <p className="mt-1.5 text-[17px] font-semibold leading-relaxed text-navy-900">
+                                {example.problem}
+                              </p>
+                              <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-[16px] leading-relaxed text-navy-700">
+                                {example.steps.map((step, i) => (
+                                  <li key={i}>{step}</li>
+                                ))}
+                              </ol>
+                              <p className="mt-3 inline-flex rounded-full bg-emerald-100 px-3.5 py-1.5 text-[15px] font-bold text-emerald-800">
+                                Answer: {example.answer}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Guided practice */}
+                        <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
+                          Your turn — with help
+                        </h3>
+                        <div className="mt-3 space-y-4">
+                          {lesson.guided.map((guided, i) => (
+                            <div key={i} className="rounded-3xl border-2 border-dashed border-gold-300 bg-gold-50/60 px-5 py-4">
+                              <p className="text-[17px] font-semibold leading-relaxed text-navy-900">
+                                {guided.prompt}
+                              </p>
+                              {guidedState[i] === 'hint' && (
+                                <p className="mt-2.5 rounded-2xl bg-white px-4 py-3 text-[15px] leading-relaxed text-navy-700 ring-1 ring-gold-200">
+                                  <strong>Hint:</strong> {guided.hint}
+                                </p>
+                              )}
+                              {guidedState[i] === 'answer' && (
+                                <p className="mt-2.5 rounded-2xl bg-emerald-50 px-4 py-3 text-[15px] leading-relaxed text-emerald-900 ring-1 ring-emerald-200">
+                                  <strong>Answer: {guided.answer}.</strong> {guided.explanation}
+                                </p>
+                              )}
+                              <div className="mt-3.5 flex flex-wrap gap-2.5">
+                                {guidedState[i] !== 'hint' && guidedState[i] !== 'answer' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setGuidedState((prev) => ({ ...prev, [i]: 'hint' }))}
+                                    className="btn-ghost min-h-[48px] px-5 py-2.5 text-[15px]"
+                                  >
+                                    Give me a hint
+                                  </button>
+                                )}
+                                {guidedState[i] !== 'answer' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setGuidedState((prev) => ({ ...prev, [i]: 'answer' }))}
+                                    className="btn-navy min-h-[48px] px-5 py-2.5 text-[15px]"
+                                  >
+                                    Show answer
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Common mistakes */}
+                        <details className="group mt-7 rounded-3xl border border-rose-100 bg-rose-50/60 px-5 py-4">
+                          <summary className="cursor-pointer font-display text-lg font-semibold text-navy-900">
+                            Watch out — common mistakes
+                          </summary>
+                          <ul className="mt-3 space-y-2.5">
+                            {lesson.mistakes.map((m, i) => (
+                              <li key={i} className="text-[16px] leading-relaxed text-navy-700">
+                                <strong className="text-rose-700">{m.mistake}</strong>{' '}
+                                <span className="font-semibold text-emerald-700">Fix:</span> {m.fix}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+
+                        {/* Goal + say it back */}
+                        <div className="mt-6 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
+                          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">
+                            Your goal
+                          </p>
+                          <p className="mt-1.5 text-[16px] font-medium leading-relaxed text-navy-800">
+                            {lesson.goal}
+                          </p>
+                          <p className="mt-3 text-[16px] leading-relaxed text-navy-700">
+                            <strong>Say it back:</strong> {lesson.sayItBack}
+                          </p>
+                        </div>
+
+                        {/* Parent tip */}
+                        <details className="mt-4 rounded-3xl border border-navy-100 bg-cream-50 px-5 py-4">
+                          <summary className="cursor-pointer font-display text-lg font-semibold text-navy-900">
+                            Parent tip — hands-on idea
+                          </summary>
+                          <p className="mt-2.5 text-[16px] leading-relaxed text-navy-700">
+                            {lesson.parentTip}
+                          </p>
+                        </details>
+                      </>
                     )}
 
                     {(prerequisite || nextSkill) && (

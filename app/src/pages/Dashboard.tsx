@@ -14,6 +14,7 @@ import {
   LoadingState,
 } from '../components/ui';
 import type { Student } from '../lib/types';
+import BreakBanner from '../components/BreakBanner';
 
 interface Stats {
   students: number;
@@ -147,6 +148,7 @@ export default function Dashboard() {
       </section>
 
       {error && <div className="alert-error mt-6">{error}</div>}
+      <BreakBanner showUpcoming />
 
       {loading ? (
         <LoadingState label="Loading your dashboard…" />
