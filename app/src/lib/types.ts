@@ -79,7 +79,13 @@ export interface Skill {
   subject: Subject;
   name: string;
   description: string | null;
+  /** Catalog code from the workbook, e.g. 'M-3-01' or 'LEGACY-M-K-01'. */
+  skill_code: string | null;
+  /** Strand within the subject, e.g. 'Operations' or 'Counting & Cardinality'. */
+  domain: string | null;
+  /** 'Kindergarten', 'Grade 1' … 'Grade 12'. */
   grade_band: string | null;
+  teaching_objective: string | null;
   prerequisite_skill_id: string | null;
   next_skill_id: string | null;
   mastery_requirement: string | null;
