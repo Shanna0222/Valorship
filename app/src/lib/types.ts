@@ -39,6 +39,8 @@ export interface Profile {
   created_at: string;
 }
 
+export type RewardWorld = 'avatar' | 'garage';
+
 export interface Student {
   id: string;
   parent_id: string;
@@ -47,6 +49,61 @@ export interface Student {
   birth_date: string | null;
   grade_level: string | null;
   notes: string | null;
+  /** Reward world the student plays in — either world is open to any student. */
+  reward_world: RewardWorld;
+  /** Current Valor Coin balance. */
+  coins: number;
+  /** Total Valor Coins ever earned. */
+  lifetime_coins: number;
+  created_at: string;
+}
+
+/* ---------------------------------------------------------------------------
+   Reward Worlds (Phase 2 gamification): Avatar Studio + Garage.
+   Students earn Valor Coins for mastery, attendance, and strong grades,
+   then spend them unlocking items for their world.
+--------------------------------------------------------------------------- */
+
+export type RewardRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+/** Visual recipe for an item — drives the SVG scenes. All fields optional. */
+export interface RewardItemStyle {
+  primary?: string;
+  secondary?: string;
+  accent?: string;
+  /** Shape/behaviour variant, e.g. hair 'ponytail', dance 'spin', engine 'flames'. */
+  variant?: string;
+}
+
+export interface RewardItem {
+  id: string;
+  world: RewardWorld;
+  category: string;
+  name: string;
+  description: string | null;
+  cost: number;
+  rarity: RewardRarity;
+  style: RewardItemStyle | null;
+  sort_order: number;
+}
+
+export interface StudentUnlock {
+  id: string;
+  parent_id: string;
+  student_id: string;
+  item_id: string;
+  unlocked_at: string;
+}
+
+/** Equipped item id per category, e.g. { Hair: '…', Outfits: '…' }. */
+export type StudentLoadout = Record<string, string>;
+
+export interface CoinLedgerEntry {
+  id: string;
+  parent_id: string;
+  student_id: string;
+  amount: number;
+  reason: string;
   created_at: string;
 }
 
