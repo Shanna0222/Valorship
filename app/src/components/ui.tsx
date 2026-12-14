@@ -120,6 +120,14 @@ export const IconReports = base(
   </>,
 );
 
+export const IconTeacher = base(
+  <>
+    <path d="M12 4.5 2.5 9 12 13.5 21.5 9Z" />
+    <path d="M6.5 11.2V16c0 1.7 2.5 3 5.5 3s5.5-1.3 5.5-3v-4.8" />
+    <path d="M21.5 9v5" />
+  </>,
+);
+
 export const IconCheck = base(<path d="m4.5 12.5 5 5 10-11" />);
 
 export const IconArrowRight = base(

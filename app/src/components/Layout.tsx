@@ -9,6 +9,7 @@ import {
   IconRewards,
   IconSkills,
   IconStudents,
+  IconTeacher,
   ShieldMark,
   Wordmark,
 } from './ui';
@@ -18,6 +19,7 @@ const NAV = [
   { to: '/students', label: 'Students', end: false, Icon: IconStudents },
   { to: '/attendance', label: 'Attendance', end: false, Icon: IconCalendar },
   { to: '/gradebook', label: 'Gradebook', end: false, Icon: IconGradebook },
+  { to: '/teacher', label: 'AI Teacher', end: false, Icon: IconTeacher },
   { to: '/skills', label: 'Skill Mastery', end: false, Icon: IconSkills },
   { to: '/reports', label: 'Reports', end: false, Icon: IconReports },
   { to: '/rewards', label: 'Reward Worlds', end: false, Icon: IconRewards },
