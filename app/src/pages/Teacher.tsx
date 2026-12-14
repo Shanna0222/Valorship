@@ -195,6 +195,8 @@ export default function Teacher() {
   const [savingLevel, setSavingLevel] = useState(false);
   const [masteredNow, setMasteredNow] = useState(false);
   const finishedRef = useRef(false);
+  const nextButtonRef = useRef<HTMLButtonElement>(null);
+  const answerInputRef = useRef<HTMLInputElement>(null);
 
   const student = students.find((s) => s.id === selectedStudent);
   const studentName = student?.first_name ?? 'Student';
@@ -365,6 +367,23 @@ export default function Teacher() {
   }
 
   const currentQuestion = questions[qIndex];
+  const questionCompleted =
+    feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+
+  // Make the next step obvious: focus "Next question" once answered,
+  // and put the cursor in the answer box for each new typed question.
+  useEffect(() => {
+    if (phase === 'practice' && questionCompleted) {
+      nextButtonRef.current?.focus();
+    }
+  }, [phase, questionCompleted, qIndex]);
+
+  useEffect(() => {
+    if (phase === 'practice' && currentQuestion && currentQuestion.kind !== 'choice' && !questionCompleted) {
+      answerInputRef.current?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, qIndex]);
 
   // Drawing-board helper: a ÷ b stamps b sharing circles; a × b stamps a groups.
   const boardGroups = useMemo(() => {
@@ -507,7 +526,6 @@ export default function Teacher() {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
       }
-      setSelectedChoice(null);
     }
   }
 
@@ -1025,7 +1043,13 @@ export default function Teacher() {
                   )}
 
                   {currentQuestion.kind === 'choice' ? (
-                    <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                    <>
+                    <p className="mt-6 text-[15px] font-semibold text-navy-600">
+                      {selectedChoice
+                        ? 'Good pick — now tap Submit answer below.'
+                        : 'Tap one answer, then tap Submit answer below.'}
+                    </p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       {currentQuestion.choices?.map((choice) => {
                         const isPicked = selectedChoice === choice;
                         const isAnswer = feedback && choice === currentQuestion.answer;
@@ -1045,14 +1069,23 @@ export default function Teacher() {
                                   : 'border-navy-100 bg-white text-navy-800 hover:border-gold-300 hover:bg-gold-50'
                             }`}
                           >
-                            {choice}
+                            <span className="flex items-center justify-between gap-3">
+                              <span>{choice}</span>
+                              {isPicked && !isAnswer && (
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gold-500 text-navy-950">
+                                  <IconCheck className="h-4 w-4" />
+                                </span>
+                              )}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
+                    </>
                   ) : (
                     <div className="mt-6 flex flex-wrap items-center gap-3">
                       <input
+                        ref={answerInputRef}
                         type="text"
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
@@ -1105,10 +1138,14 @@ export default function Teacher() {
                   )}
 
                   <div className="mt-7 flex flex-wrap gap-3">
-                    {feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? (
-                      <button type="button" onClick={nextQuestion} className="btn-primary px-7 py-3.5 text-base">
-                        {qIndex + 1 >= questions.length ? 'See my results' : 'Next question'}
-                        <IconArrowRight className="h-5 w-5" />
+                    {questionCompleted ? (
+                      <button
+                        ref={nextButtonRef}
+                        type="button"
+                        onClick={nextQuestion}
+                        className="btn-primary min-h-[64px] w-full px-10 py-4 text-xl focus:outline-none focus:ring-4 focus:ring-gold-300 sm:w-auto"
+                      >
+                        {qIndex + 1 >= questions.length ? 'See my results →' : 'Next question →'}
                       </button>
                     ) : (
                       <button
@@ -1117,10 +1154,10 @@ export default function Teacher() {
                         disabled={
                           currentQuestion.kind === 'choice' ? !selectedChoice : !input.trim()
                         }
-                        className="btn-primary px-7 py-3.5 text-base"
+                        className="btn-primary min-h-[64px] w-full px-10 py-4 text-xl focus:outline-none focus:ring-4 focus:ring-gold-300 disabled:shadow-none sm:w-auto"
                       >
-                        <IconCheck className="h-5 w-5" />
-                        Check my answer
+                        <IconCheck className="h-6 w-6" />
+                        {feedback?.kind === 'wrong' ? 'Try again — submit answer' : 'Submit answer'}
                       </button>
                     )}
                     <button
