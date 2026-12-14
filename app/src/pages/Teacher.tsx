@@ -1,0 +1,1236 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '../lib/supabaseClient';
+import { useAuth } from '../context/AuthContext';
+import { useStudents } from '../lib/useStudents';
+import SetupNotice from '../components/SetupNotice';
+import DrawingBoard from '../components/teacher/DrawingBoard';
+import MultiplicationTab from '../components/teacher/MultiplicationTab';
+import {
+  Avatar,
+  CoinToast,
+  EmptyState,
+  IconArrowRight,
+  IconBook,
+  IconCheck,
+  IconPrinter,
+  IconSparkle,
+  IconStudents,
+  IconTeacher,
+  LoadingState,
+  PageHeader,
+  ValorCoin,
+} from '../components/ui';
+import { COIN_AWARDS, awardCoins } from '../lib/rewards';
+import {
+  lessonOpener,
+  lessonSteps,
+  normalizeGrade,
+  recommendQueue,
+} from '../lib/teacher';
+import {
+  checkAnswer,
+  generatePracticeSet,
+  type PracticeQuestion,
+} from '../lib/practice';
+import {
+  SUBJECTS,
+  type MasteryLevel,
+  type PracticeSession,
+  type Skill,
+  type StudentSkill,
+  type Subject,
+} from '../lib/types';
+
+/* ---------------------------------------------------------------------------
+   AI Teacher + student workbook.
+   The teacher recommends the next skill, teaches a short lesson, then the
+   student practices in their workbook and types/selects answers with
+   instant feedback. Practice is evidence only: it never changes a grade,
+   and mastery still requires the parent's explicit approval.
+--------------------------------------------------------------------------- */
+
+const PRACTICE_COUNT = 10;
+const COINS_PER_FIRST_TRY = 2;
+const COIN_SESSION_CAP = 20;
+
+type Phase = 'lesson' | 'practice' | 'results';
+type Feedback = { kind: 'correct' | 'wrong' | 'revealed'; message: string } | null;
+
+const SUBJECT_DOTS: Record<Subject, string> = {
+  Math: 'bg-indigo-500',
+  'Reading / Language Arts': 'bg-rose-500',
+  Science: 'bg-teal-500',
+  'Social Studies': 'bg-amber-500',
+};
+
+const LEVEL_PILLS: Record<MasteryLevel, string> = {
+  'Not Introduced': 'bg-navy-50 text-navy-500 ring-navy-200',
+  Learning: 'bg-sky-50 text-sky-700 ring-sky-200',
+  Practicing: 'bg-amber-50 text-amber-700 ring-amber-200',
+  'Near Mastery': 'bg-gold-50 text-gold-700 ring-gold-300',
+  Mastered: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+};
+
+const PRAISE = [
+  'Yes! That\'s exactly right!',
+  'Brilliant work!',
+  'You got it — great thinking!',
+  'Superstar answer!',
+  'That\'s the way!',
+];
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Open a clean, printable worksheet (with answer lines) in a new window. */
+function printWorksheet(
+  skill: Skill,
+  studentName: string,
+  questions: PracticeQuestion[],
+) {
+  const win = window.open('', '_blank');
+  if (!win) return;
+  const today = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const items = questions
+    .map((question, i) => {
+      const passage = question.passage
+        ? `<div class="passage">${escapeHtml(question.passage)}</div>`
+        : '';
+      const choices = question.choices
+        ? `<div class="choices">${question.choices
+            .map((c) => `<span>○ ${escapeHtml(c)}</span>`)
+            .join('')}</div>`
+        : '<div class="answer-line"></div>';
+      return `<li>${passage}<div class="prompt">${escapeHtml(question.prompt)}</div>${choices}</li>`;
+      void i;
+    })
+    .join('');
+  win.document.write(`<!doctype html>
+<html><head><title>Valorship Workbook — ${escapeHtml(skill.name)}</title>
+<style>
+  body { font-family: Georgia, serif; color: #0a1830; margin: 48px; }
+  header { border-bottom: 3px solid #d3a13d; padding-bottom: 12px; margin-bottom: 20px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .meta { font-size: 14px; color: #35598c; }
+  ol { font-size: 17px; line-height: 1.5; }
+  li { margin-bottom: 26px; page-break-inside: avoid; }
+  .passage { background: #faf6ec; border: 1px solid #ecd39c; border-radius: 10px; padding: 12px 16px; margin-bottom: 10px; font-size: 16px; }
+  .prompt { white-space: pre-wrap; margin-bottom: 8px; }
+  .choices { display: flex; flex-wrap: wrap; gap: 10px 28px; font-size: 16px; }
+  .answer-line { border-bottom: 2px solid #84a1c9; height: 34px; width: 60%; }
+  footer { margin-top: 32px; font-size: 12px; color: #5578ab; text-align: center; }
+</style></head><body>
+<header>
+  <h1>Valorship Workbook</h1>
+  <div class="meta">${escapeHtml(studentName)} · ${escapeHtml(skill.subject)} · ${escapeHtml(skill.name)}${skill.skill_code ? ` (${escapeHtml(skill.skill_code)})` : ''} · ${today}</div>
+</header>
+<ol>${items}</ol>
+<footer>Valorship — Learning With Purpose · Parent approves mastery</footer>
+</body></html>`);
+  win.document.close();
+  win.focus();
+  win.print();
+}
+
+export default function Teacher() {
+  const { user, configured } = useAuth();
+  const { students, loading: studentsLoading, reload: reloadStudents } = useStudents();
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [studentSkills, setStudentSkills] = useState<StudentSkill[]>([]);
+  const [sessions, setSessions] = useState<PracticeSession[]>([]);
+  const [sessionsNote, setSessionsNote] = useState<string | null>(null);
+  const [selectedStudent, setSelectedStudent] = useState('');
+  const [subject, setSubject] = useState<Subject>('Math');
+  const [pickedSkillId, setPickedSkillId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
+  const [tab, setTab] = useState<'teacher' | 'multiplication'>('teacher');
+  const [showBoard, setShowBoard] = useState(false);
+
+  // Practice session state ---------------------------------------------------
+  const [phase, setPhase] = useState<Phase>('lesson');
+  const [questions, setQuestions] = useState<PracticeQuestion[]>([]);
+  const [qIndex, setQIndex] = useState(0);
+  const [input, setInput] = useState('');
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState(0);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [firstTryCorrect, setFirstTryCorrect] = useState(0);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [coinsEarned, setCoinsEarned] = useState(0);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
+  const [savingLevel, setSavingLevel] = useState(false);
+  const [masteredNow, setMasteredNow] = useState(false);
+  const finishedRef = useRef(false);
+
+  const student = students.find((s) => s.id === selectedStudent);
+  const studentName = student?.first_name ?? 'Student';
+  const gradeBand = normalizeGrade(student?.grade_level);
+
+  useEffect(() => {
+    if (!selectedStudent && students.length > 0) setSelectedStudent(students[0].id);
+  }, [students, selectedStudent]);
+
+  // Skill catalog, fetched once.
+  useEffect(() => {
+    if (!supabase || !user) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      const { data, error: err } = await supabase
+        .from('skills')
+        .select('*')
+        .order('sort_order');
+      if (cancelled) return;
+      if (err) setError(err.message);
+      setSkills((data as Skill[]) ?? []);
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const reloadStudentSkills = useCallback(async () => {
+    if (!supabase || !user || !selectedStudent) {
+      setStudentSkills([]);
+      return;
+    }
+    const { data, error: err } = await supabase
+      .from('student_skills')
+      .select('*')
+      .eq('student_id', selectedStudent);
+    if (err) setError(err.message);
+    setStudentSkills((data as StudentSkill[]) ?? []);
+  }, [user, selectedStudent]);
+
+  const reloadSessions = useCallback(async () => {
+    if (!supabase || !user || !selectedStudent) {
+      setSessions([]);
+      return;
+    }
+    const { data, error: err } = await supabase
+      .from('practice_sessions')
+      .select('*')
+      .eq('student_id', selectedStudent)
+      .order('created_at', { ascending: false })
+      .limit(8);
+    if (err) {
+      // Table may not exist until schema-teacher.sql is run — stay friendly.
+      setSessions([]);
+      setSessionsNote(
+        'Practice history will appear here once supabase/schema-teacher.sql has been run in your Supabase SQL editor.',
+      );
+      return;
+    }
+    setSessionsNote(null);
+    setSessions((data as PracticeSession[]) ?? []);
+  }, [user, selectedStudent]);
+
+  useEffect(() => {
+    reloadStudentSkills();
+    reloadSessions();
+  }, [reloadStudentSkills, reloadSessions]);
+
+  const skillById = useMemo(() => new Map(skills.map((s) => [s.id, s])), [skills]);
+
+  const queue = useMemo(
+    () => recommendQueue(skills, studentSkills, subject, gradeBand, 5),
+    [skills, studentSkills, subject, gradeBand],
+  );
+
+  const activeSkill: Skill | null = useMemo(() => {
+    if (pickedSkillId) return skillById.get(pickedSkillId) ?? queue[0]?.skill ?? null;
+    return queue[0]?.skill ?? null;
+  }, [pickedSkillId, skillById, queue]);
+
+  const activeLevel: MasteryLevel =
+    studentSkills.find((ss) => ss.skill_id === activeSkill?.id)?.level ?? 'Not Introduced';
+
+  const searchResults = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return [];
+    return skills
+      .filter((s) => s.subject === subject)
+      .filter(
+        (s) =>
+          s.name.toLowerCase().includes(term) ||
+          (s.skill_code ?? '').toLowerCase().includes(term) ||
+          (s.domain ?? '').toLowerCase().includes(term),
+      )
+      .slice(0, 8);
+  }, [skills, subject, search]);
+
+  function resetToLesson() {
+    setPhase('lesson');
+    setQuestions([]);
+    setQIndex(0);
+    setInput('');
+    setSelectedChoice(null);
+    setAttempts(0);
+    setFeedback(null);
+    setFirstTryCorrect(0);
+    setCorrectCount(0);
+    setCoinsEarned(0);
+    setSaveNote(null);
+    setMasteredNow(false);
+    finishedRef.current = false;
+  }
+
+  function handleStudentChange(studentId: string) {
+    setSelectedStudent(studentId);
+    setPickedSkillId(null);
+    setSearch('');
+    resetToLesson();
+  }
+
+  function handleSubjectChange(next: Subject) {
+    setSubject(next);
+    setPickedSkillId(null);
+    setSearch('');
+    resetToLesson();
+  }
+
+  function pickSkill(skillId: string) {
+    setPickedSkillId(skillId);
+    setSearch('');
+    resetToLesson();
+  }
+
+  function startPractice() {
+    if (!activeSkill) return;
+    setQuestions(generatePracticeSet(activeSkill, PRACTICE_COUNT));
+    setQIndex(0);
+    setInput('');
+    setSelectedChoice(null);
+    setAttempts(0);
+    setFeedback(null);
+    setFirstTryCorrect(0);
+    setCorrectCount(0);
+    setCoinsEarned(0);
+    setSaveNote(null);
+    setMasteredNow(false);
+    finishedRef.current = false;
+    setPhase('practice');
+  }
+
+  const currentQuestion = questions[qIndex];
+
+  // Drawing-board helper: a ÷ b stamps b sharing circles; a × b stamps a groups.
+  const boardGroups = useMemo(() => {
+    const prompt = currentQuestion?.prompt ?? '';
+    const division = prompt.match(/(\d+)\s*÷\s*(\d+)/);
+    if (division) {
+      return {
+        count: Number(division[2]),
+        hint: `Stamp ${division[2]} group circles, then share ${division[1]} dots equally — one at a time — into each circle. The dots in one circle are your answer.`,
+      };
+    }
+    const multiplication = prompt.match(/(\d+)\s*×\s*(\d+)/);
+    if (multiplication) {
+      return {
+        count: Number(multiplication[1]),
+        hint: `Stamp ${multiplication[1]} groups, then put ${multiplication[2]} dots in each group and count them all.`,
+      };
+    }
+    return { count: undefined as number | undefined, hint: undefined as string | undefined };
+  }, [currentQuestion]);
+
+  function checkCurrent() {
+    if (!currentQuestion || feedback?.kind === 'correct' || feedback?.kind === 'revealed') return;
+    const given = currentQuestion.kind === 'choice' ? (selectedChoice ?? '') : input;
+    if (!given.trim()) return;
+
+    if (checkAnswer(currentQuestion, given)) {
+      if (attempts === 0) setFirstTryCorrect((n) => n + 1);
+      setCorrectCount((n) => n + 1);
+      setFeedback({
+        kind: 'correct',
+        message: `${PRAISE[Math.floor(Math.random() * PRAISE.length)]} ${currentQuestion.explanation}`,
+      });
+      return;
+    }
+
+    const nextAttempts = attempts + 1;
+    setAttempts(nextAttempts);
+    if (nextAttempts >= 2) {
+      setFeedback({
+        kind: 'revealed',
+        message: `Good effort! The answer is ${currentQuestion.answer}${currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}. ${currentQuestion.explanation}`,
+      });
+    } else {
+      setFeedback({
+        kind: 'wrong',
+        message: `Not quite — you've got this. Hint: ${currentQuestion.hint}`,
+      });
+      setSelectedChoice(null);
+    }
+  }
+
+  async function finishSession(finalCorrect: number, finalFirstTry: number) {
+    if (finishedRef.current || !activeSkill || !user || !selectedStudent) return;
+    finishedRef.current = true;
+    setPhase('results');
+
+    const total = questions.length || PRACTICE_COUNT;
+    const scorePct = Math.round((finalCorrect / total) * 1000) / 10;
+
+    // Save the evidence (never changes grades or mastery by itself).
+    if (supabase) {
+      const { error: insertErr } = await supabase.from('practice_sessions').insert({
+        parent_id: user.id,
+        student_id: selectedStudent,
+        skill_id: activeSkill.id,
+        subject: activeSkill.subject,
+        total,
+        correct: finalCorrect,
+        score_pct: scorePct,
+      });
+      if (insertErr) {
+        setSaveNote(
+          'This practice could not be saved to history yet — run supabase/schema-teacher.sql in your Supabase SQL editor, then practice again.',
+        );
+      } else {
+        reloadSessions();
+      }
+    }
+
+    // Valor Coins for first-try correct answers, capped per session.
+    const coins = Math.min(COIN_SESSION_CAP, finalFirstTry * COINS_PER_FIRST_TRY);
+    if (coins > 0) {
+      const award = await awardCoins(
+        user.id,
+        selectedStudent,
+        coins,
+        `Workbook practice: ${activeSkill.name} (${finalCorrect}/${total})`,
+      );
+      if (award.balance !== null) {
+        setCoinsEarned(coins);
+        setCoinToast({
+          amount: coins,
+          message: `${studentName} earned coins in ${activeSkill.subject} practice — ${award.balance} saved up.`,
+        });
+        window.setTimeout(() => setCoinToast(null), 4800);
+        reloadStudents();
+      }
+    }
+  }
+
+  function nextQuestion() {
+    if (qIndex + 1 >= questions.length) {
+      finishSession(correctCount, firstTryCorrect);
+      return;
+    }
+    setQIndex(qIndex + 1);
+    setInput('');
+    setSelectedChoice(null);
+    setAttempts(0);
+    setFeedback(null);
+  }
+
+  /** Parent-only level change, mirroring the Skills page logic exactly. */
+  async function parentSetLevel(newLevel: MasteryLevel) {
+    if (!supabase || !user || !selectedStudent || !activeSkill) return;
+    const existing = studentSkills.find((ss) => ss.skill_id === activeSkill.id);
+    const previousLevel = existing?.level ?? null;
+    if (previousLevel === newLevel) return;
+
+    let parentApproved = existing?.parent_approved ?? false;
+    if (newLevel === 'Mastered') {
+      const ok = window.confirm(
+        `Mark "${activeSkill.name}" as Mastered for ${studentName}?\n\n` +
+          'Mastery is your decision as the parent. Valorship never advances a student automatically.',
+      );
+      if (!ok) return;
+      parentApproved = true;
+    }
+
+    setSavingLevel(true);
+    setError(null);
+    const { error: upsertErr } = await supabase.from('student_skills').upsert(
+      {
+        parent_id: user.id,
+        student_id: selectedStudent,
+        skill_id: activeSkill.id,
+        level: newLevel,
+        parent_approved: parentApproved,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id,skill_id' },
+    );
+    if (upsertErr) {
+      setError(upsertErr.message);
+      setSavingLevel(false);
+      return;
+    }
+    const { error: histErr } = await supabase.from('skill_history').insert({
+      parent_id: user.id,
+      student_id: selectedStudent,
+      skill_id: activeSkill.id,
+      previous_level: previousLevel,
+      new_level: newLevel,
+      note:
+        newLevel === 'Mastered'
+          ? 'Parent-approved mastery after workbook practice'
+          : 'Parent adjusted level after workbook practice',
+    });
+    if (histErr) setError(histErr.message);
+    setSavingLevel(false);
+    reloadStudentSkills();
+
+    if (newLevel === 'Mastered' && previousLevel !== 'Mastered') {
+      setMasteredNow(true);
+      const award = await awardCoins(
+        user.id,
+        selectedStudent,
+        COIN_AWARDS.mastery,
+        `Mastered: ${activeSkill.name}`,
+      );
+      if (award.balance !== null) {
+        setCoinToast({
+          amount: COIN_AWARDS.mastery,
+          message: `${studentName} mastered ${activeSkill.name} — ${award.balance} coins saved up.`,
+        });
+        window.setTimeout(() => setCoinToast(null), 4800);
+        reloadStudents();
+      }
+    }
+  }
+
+  if (!configured) return <SetupNotice />;
+
+  const scorePct = questions.length
+    ? Math.round((correctCount / questions.length) * 100)
+    : 0;
+  const prerequisite = activeSkill?.prerequisite_skill_id
+    ? skillById.get(activeSkill.prerequisite_skill_id)
+    : undefined;
+  const nextSkill = activeSkill?.next_skill_id
+    ? skillById.get(activeSkill.next_skill_id)
+    : undefined;
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="AI Teacher + workbook"
+        title="AI Teacher"
+        subtitle="Your teacher picks the next skill, teaches a short lesson, then your student practices in their workbook and types in their answers. You always approve mastery — practice never changes a grade."
+      />
+
+      {error && <div className="alert-error mt-6">{error}</div>}
+      {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
+
+      {studentsLoading || loading ? (
+        <LoadingState label="Your AI Teacher is getting ready…" />
+      ) : students.length === 0 ? (
+        <div className="card animate-fade-up mt-8">
+          <EmptyState
+            icon={<IconStudents className="h-8 w-8" />}
+            title="Add a student first"
+            actionTo="/students"
+            actionLabel="Go to Students"
+          >
+            The AI Teacher teaches each child at their own grade and pace. Add a
+            student profile, then come back for lessons and workbook practice.
+          </EmptyState>
+        </div>
+      ) : skills.length === 0 ? (
+        <div className="card animate-fade-up mt-8">
+          <EmptyState icon={<IconBook className="h-8 w-8" />} title="No skills in the database yet">
+            Run <code className="rounded bg-navy-50 px-1.5 py-0.5 font-mono text-[13px] text-navy-800">supabase/schema.sql</code> in
+            your Supabase SQL editor — it creates the tables and seeds the skill catalog.
+          </EmptyState>
+        </div>
+      ) : (
+        <>
+          {/* Teacher / Multiplication tabs ---------------------------------- */}
+          <div className="animate-fade-up mt-8 flex flex-wrap gap-2" role="tablist" aria-label="AI Teacher sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'teacher'}
+              onClick={() => setTab('teacher')}
+              className={`chip-filter inline-flex min-h-[48px] items-center gap-2 px-5 text-[15px] ${
+                tab === 'teacher'
+                  ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
+                  : 'border border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+              }`}
+            >
+              <IconTeacher className="h-5 w-5" />
+              AI Teacher lesson
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'multiplication'}
+              onClick={() => setTab('multiplication')}
+              className={`chip-filter inline-flex min-h-[48px] items-center gap-2 px-5 text-[15px] ${
+                tab === 'multiplication'
+                  ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
+                  : 'border border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+              }`}
+            >
+              <span className="font-display text-lg font-bold leading-none">×</span>
+              Multiplication table
+            </button>
+          </div>
+
+          {/* Student + subject controls ------------------------------------ */}
+          <div className="card animate-fade-up mt-8 p-5 sm:p-6" style={{ animationDelay: '80ms' }}>
+            <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+              <label className="label">
+                Student
+                <select
+                  value={selectedStudent}
+                  onChange={(e) => handleStudentChange(e.target.value)}
+                  className="input w-auto min-w-[200px] rounded-full font-semibold"
+                >
+                  {students.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.first_name} {s.last_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className={tab === 'multiplication' ? 'hidden' : ''}>
+                <span className="label">Subject</span>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {SUBJECTS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => handleSubjectChange(s)}
+                      aria-pressed={subject === s}
+                      className={`chip-filter inline-flex items-center gap-2 ${
+                        subject === s
+                          ? 'bg-navy-900 text-white shadow-soft'
+                          : 'border border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+                      }`}
+                    >
+                      <span className={`h-2 w-2 rounded-full ${SUBJECT_DOTS[s]}`} />
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {student && (
+                <span className="mb-1 ml-auto inline-flex items-center gap-2 text-sm font-semibold text-navy-700">
+                  <ValorCoin className="h-6 w-6" />
+                  {student.coins} Valor Coins
+                </span>
+              )}
+            </div>
+          </div>
+
+          {tab === 'multiplication' && student && user ? (
+            <div className="mt-6">
+              <MultiplicationTab
+                studentId={student.id}
+                studentName={studentName}
+                userId={user.id}
+                gradeBand={gradeBand}
+                skills={skills}
+                onCoinsAwarded={(amount, message) => {
+                  setCoinToast({ amount, message });
+                  window.setTimeout(() => setCoinToast(null), 4800);
+                  reloadStudents();
+                  reloadSessions();
+                }}
+              />
+            </div>
+          ) : (
+          <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            {/* Main column: lesson / practice / results --------------------- */}
+            <div className="min-w-0">
+              {phase === 'lesson' && activeSkill && (
+                <section className="card animate-fade-up overflow-hidden" style={{ animationDelay: '140ms' }}>
+                  <div className="navy-panel px-6 py-6 text-white sm:px-8">
+                    <div className="relative flex items-start gap-4">
+                      <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
+                        <IconTeacher className="h-8 w-8" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-gold-200">
+                          AI Teacher lesson · {activeSkill.subject}
+                          {activeSkill.grade_band ? ` · ${activeSkill.grade_band}` : ''}
+                        </p>
+                        <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                          {activeSkill.name}
+                        </h2>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          {activeSkill.skill_code && (
+                            <span className="pill bg-white/10 font-mono text-gold-100 ring-white/25">
+                              {activeSkill.skill_code}
+                            </span>
+                          )}
+                          {activeSkill.domain && (
+                            <span className="pill bg-white/10 text-navy-100 ring-white/25">
+                              {activeSkill.domain}
+                            </span>
+                          )}
+                          <span className={`pill ${LEVEL_PILLS[activeLevel]}`}>{activeLevel}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="px-6 py-6 sm:px-8">
+                    <p className="text-lg leading-relaxed text-navy-800">
+                      {lessonOpener(activeSkill, studentName)}
+                    </p>
+
+                    <ol className="mt-5 space-y-3">
+                      {lessonSteps(activeSkill, studentName).map((step, i) => (
+                        <li key={i} className="flex items-start gap-3.5">
+                          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-300 to-gold-500 font-display text-sm font-bold text-navy-950 shadow-gold">
+                            {i + 1}
+                          </span>
+                          <span className="pt-1 text-[17px] leading-relaxed text-navy-800">{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+
+                    {activeSkill.mastery_requirement && (
+                      <div className="mt-6 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">
+                          Your goal
+                        </p>
+                        <p className="mt-1.5 text-[16px] font-medium leading-relaxed text-navy-800">
+                          {activeSkill.mastery_requirement}
+                        </p>
+                      </div>
+                    )}
+
+                    {(prerequisite || nextSkill) && (
+                      <div className="mt-5 flex flex-wrap gap-2 text-sm text-navy-600">
+                        {prerequisite && (
+                          <span className="pill bg-cream-100 text-navy-600 ring-navy-100">
+                            Before this: {prerequisite.name}
+                          </span>
+                        )}
+                        {nextSkill && (
+                          <span className="pill bg-cream-100 text-navy-600 ring-navy-100">
+                            Coming next: {nextSkill.name}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="mt-7 flex flex-wrap gap-3">
+                      <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base">
+                        <IconBook className="h-5 w-5" />
+                        Start workbook practice
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          printWorksheet(
+                            activeSkill,
+                            student ? `${student.first_name} ${student.last_name}` : studentName,
+                            generatePracticeSet(activeSkill, PRACTICE_COUNT),
+                          )
+                        }
+                        className="btn-ghost px-6 py-3.5 text-base"
+                      >
+                        <IconPrinter className="h-5 w-5" />
+                        Print worksheet
+                      </button>
+                    </div>
+                    <p className="mt-3.5 text-sm text-navy-500">
+                      {PRACTICE_COUNT} questions · type or tap your answer · earn{' '}
+                      {COINS_PER_FIRST_TRY} Valor Coins for every first-try correct answer
+                      (up to {COIN_SESSION_CAP}).
+                    </p>
+                  </div>
+                </section>
+              )}
+
+              {phase === 'practice' && activeSkill && currentQuestion && (
+                <section className="card animate-fade-up px-6 py-6 sm:px-8" aria-live="polite">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="page-eyebrow">
+                      {studentName}'s workbook · {activeSkill.name}
+                    </p>
+                    <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
+                      <IconCheck className="h-3.5 w-3.5" />
+                      {correctCount} correct
+                    </span>
+                  </div>
+
+                  <div className="mt-4">
+                    <div className="flex items-center justify-between text-sm font-semibold text-navy-600">
+                      <span>
+                        Question {qIndex + 1} of {questions.length}
+                      </span>
+                      <span>{Math.round(((qIndex + (feedback ? 1 : 0)) / questions.length) * 100)}%</span>
+                    </div>
+                    <div className="mt-2 h-3.5 overflow-hidden rounded-full bg-navy-50 ring-1 ring-inset ring-navy-100">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-gold-300 to-gold-500 transition-all duration-500"
+                        style={{
+                          width: `${((qIndex + (feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? 1 : 0)) / questions.length) * 100}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {currentQuestion.passage && (
+                    <div className="mt-6 rounded-3xl border border-gold-200 bg-cream-50 px-5 py-4">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">
+                        Read this first
+                      </p>
+                      <p className="mt-2 text-lg leading-relaxed text-navy-800">
+                        {currentQuestion.passage}
+                      </p>
+                    </div>
+                  )}
+
+                  <p className="mt-6 whitespace-pre-wrap font-display text-2xl font-semibold leading-snug text-navy-900 sm:text-[1.7rem]">
+                    {currentQuestion.prompt}
+                  </p>
+
+                  {currentQuestion.kind === 'choice' ? (
+                    <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                      {currentQuestion.choices?.map((choice) => {
+                        const isPicked = selectedChoice === choice;
+                        const isAnswer = feedback && choice === currentQuestion.answer;
+                        const locked = feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+                        return (
+                          <button
+                            key={choice}
+                            type="button"
+                            disabled={locked}
+                            aria-pressed={isPicked}
+                            onClick={() => setSelectedChoice(choice)}
+                            className={`min-h-[60px] rounded-3xl border-2 px-5 py-3.5 text-left text-lg font-semibold transition duration-200 disabled:cursor-default ${
+                              isAnswer
+                                ? 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                                : isPicked
+                                  ? 'border-gold-500 bg-gold-50 text-navy-900 shadow-gold'
+                                  : 'border-navy-100 bg-white text-navy-800 hover:border-gold-300 hover:bg-gold-50'
+                            }`}
+                          >
+                            {choice}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="mt-6 flex flex-wrap items-center gap-3">
+                      <input
+                        type="text"
+                        value={input}
+                        onChange={(e) => setInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            if (feedback?.kind === 'correct' || feedback?.kind === 'revealed') {
+                              nextQuestion();
+                            } else {
+                              checkCurrent();
+                            }
+                          }
+                        }}
+                        inputMode={currentQuestion.kind === 'number' ? 'decimal' : 'text'}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        placeholder={currentQuestion.placeholder ?? 'Type your answer'}
+                        aria-label="Your answer"
+                        disabled={feedback?.kind === 'correct' || feedback?.kind === 'revealed'}
+                        className="input mt-0 min-h-[64px] w-full max-w-sm rounded-3xl px-6 text-center font-display text-3xl font-bold disabled:opacity-70"
+                      />
+                      {currentQuestion.unit && (
+                        <span className="text-lg font-semibold text-navy-500">
+                          {currentQuestion.unit}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`mt-6 rounded-3xl border px-5 py-4 text-[16px] font-medium leading-relaxed ${
+                        feedback.kind === 'correct'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : feedback.kind === 'revealed'
+                            ? 'border-sky-200 bg-sky-50 text-sky-900'
+                            : 'border-amber-200 bg-amber-50 text-amber-900'
+                      }`}
+                    >
+                      <span className="mr-2 inline-flex align-[-3px]">
+                        {feedback.kind === 'correct' ? (
+                          <IconSparkle className="h-5 w-5 text-emerald-600" />
+                        ) : (
+                          <IconTeacher className="h-5 w-5" />
+                        )}
+                      </span>
+                      {feedback.message}
+                    </div>
+                  )}
+
+                  <div className="mt-7 flex flex-wrap gap-3">
+                    {feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? (
+                      <button type="button" onClick={nextQuestion} className="btn-primary px-7 py-3.5 text-base">
+                        {qIndex + 1 >= questions.length ? 'See my results' : 'Next question'}
+                        <IconArrowRight className="h-5 w-5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={checkCurrent}
+                        disabled={
+                          currentQuestion.kind === 'choice' ? !selectedChoice : !input.trim()
+                        }
+                        className="btn-primary px-7 py-3.5 text-base"
+                      >
+                        <IconCheck className="h-5 w-5" />
+                        Check my answer
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowBoard((v) => !v)}
+                      aria-pressed={showBoard}
+                      className="btn-ghost px-6 py-3.5 text-base"
+                    >
+                      {showBoard ? 'Hide drawing board' : '✏️ Drawing board'}
+                    </button>
+                    <button type="button" onClick={resetToLesson} className="btn-ghost px-6 py-3.5 text-base">
+                      Back to lesson
+                    </button>
+                  </div>
+
+                  {showBoard && (
+                    <div className="mt-6">
+                      <DrawingBoard
+                        suggestedGroups={boardGroups.count}
+                        groupHint={boardGroups.hint}
+                      />
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {phase === 'results' && activeSkill && (
+                <section className="card animate-fade-up overflow-hidden">
+                  <div className="navy-panel px-6 py-8 text-center text-white sm:px-8">
+                    <div className="relative">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-gold-200">
+                        Workbook complete
+                      </p>
+                      <p className="mt-3 font-display text-6xl font-bold tracking-tight">
+                        {correctCount}
+                        <span className="text-gold-300">/{questions.length}</span>
+                      </p>
+                      <p className="mt-2 text-lg text-navy-100">
+                        {scorePct >= 90
+                          ? `Outstanding, ${studentName}! 🌟`
+                          : scorePct >= 80
+                            ? `Great work, ${studentName}!`
+                            : scorePct >= 60
+                              ? `Good effort, ${studentName} — practice makes it stick.`
+                              : `Every try makes your brain stronger, ${studentName}. Let's practice again soon.`}
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        <span className="pill bg-white/10 text-navy-100 ring-white/25">
+                          {scorePct}% correct
+                        </span>
+                        <span className="pill bg-white/10 text-navy-100 ring-white/25">
+                          {firstTryCorrect} first-try
+                        </span>
+                        {coinsEarned > 0 && (
+                          <span className="pill bg-gold-400/20 text-gold-100 ring-gold-300/40">
+                            <ValorCoin className="h-4 w-4" /> +{coinsEarned} Valor Coins
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="px-6 py-6 sm:px-8">
+                    <p className="text-[16px] leading-relaxed text-navy-700">
+                      <span className="font-bold text-navy-900">{activeSkill.name}</span> ·{' '}
+                      {activeSkill.subject}
+                      {activeSkill.skill_code ? ` · ${activeSkill.skill_code}` : ''}. This
+                      practice is saved as evidence of {studentName}'s work. It does not
+                      change any grade — mastery is always your call as the parent.
+                    </p>
+                    {saveNote && <div className="alert-error mt-4">{saveNote}</div>}
+
+                    {masteredNow ? (
+                      <div className="alert-success mt-5">
+                        <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
+                        <span>
+                          You approved mastery for “{activeSkill.name}” — {studentName} earned{' '}
+                          {COIN_AWARDS.mastery} Valor Coins. The next skill in the path is
+                          ready in the Up next list.
+                        </span>
+                      </div>
+                    ) : scorePct >= 80 && activeLevel !== 'Mastered' ? (
+                      <div className="mt-5 rounded-3xl border border-emerald-200 bg-emerald-50 px-5 py-4">
+                        <p className="font-display text-lg font-semibold text-emerald-900">
+                          Ready for parent mastery check
+                        </p>
+                        <p className="mt-1 text-[15px] leading-relaxed text-emerald-800">
+                          {studentName} scored {scorePct}% on this practice. If you have seen{' '}
+                          {studentName} show this skill independently, you can approve mastery
+                          now (+{COIN_AWARDS.mastery} Valor Coins). If not, keep practicing —
+                          there is no rush.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={savingLevel}
+                          onClick={() => parentSetLevel('Mastered')}
+                          className="btn-navy mt-4 px-6 py-3 text-base"
+                        >
+                          <IconCheck className="h-5 w-5" />
+                          {savingLevel ? 'Saving…' : `Approve mastery for ${studentName}`}
+                        </button>
+                      </div>
+                    ) : activeLevel !== 'Mastered' ? (
+                      <div className="mt-5 rounded-3xl border border-navy-100 bg-cream-50 px-5 py-4">
+                        <p className="text-[15px] leading-relaxed text-navy-700">
+                          Parent note: mark this skill as Practicing to show it is in progress,
+                          or run another practice set. Mastery can be approved any time from
+                          Skill Mastery when {studentName} is ready.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={savingLevel || activeLevel === 'Practicing'}
+                          onClick={() => parentSetLevel('Practicing')}
+                          className="btn-ghost mt-3 px-5 py-2.5"
+                        >
+                          {activeLevel === 'Practicing'
+                            ? 'Already marked Practicing'
+                            : savingLevel
+                              ? 'Saving…'
+                              : 'Mark as Practicing'}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <div className="mt-6 flex flex-wrap gap-3">
+                      <button type="button" onClick={startPractice} className="btn-primary px-6 py-3.5 text-base">
+                        <IconBook className="h-5 w-5" />
+                        Practice again
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPickedSkillId(null);
+                          resetToLesson();
+                        }}
+                        className="btn-ghost px-6 py-3.5 text-base"
+                      >
+                        Next recommended lesson
+                        <IconArrowRight className="h-5 w-5" />
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Evidence log ---------------------------------------------- */}
+              <section className="card animate-fade-up mt-6 px-6 py-6 sm:px-8" style={{ animationDelay: '200ms' }}>
+                <h3 className="section-title">Recent workbook practice</h3>
+                <p className="mt-1 text-sm text-navy-500">
+                  Evidence of {studentName}'s work — saved for your records and reports.
+                </p>
+                {sessionsNote ? (
+                  <p className="mt-4 rounded-2xl border border-gold-200 bg-gold-50 px-4 py-3 text-sm font-medium text-gold-800">
+                    {sessionsNote}
+                  </p>
+                ) : sessions.length === 0 ? (
+                  <p className="mt-4 text-[15px] text-navy-600">
+                    No practice sessions yet. Finish a workbook set above and it will appear here.
+                  </p>
+                ) : (
+                  <ul className="mt-4 divide-y divide-navy-50">
+                    {sessions.map((session) => {
+                      const sessionSkill = skillById.get(session.skill_id);
+                      return (
+                        <li key={session.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SUBJECT_DOTS[session.subject]}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-semibold text-navy-900">
+                              {sessionSkill?.name ?? session.subject}
+                            </span>
+                            <span className="block text-[13px] text-navy-500">
+                              {new Date(session.created_at).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}{' '}
+                              · {session.subject}
+                            </span>
+                          </span>
+                          <span
+                            className={`pill ${
+                              session.score_pct >= 80
+                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                                : session.score_pct >= 60
+                                  ? 'bg-gold-50 text-gold-700 ring-gold-300'
+                                  : 'bg-navy-50 text-navy-600 ring-navy-200'
+                            }`}
+                          >
+                            {session.correct}/{session.total} · {Math.round(session.score_pct)}%
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+
+            {/* Side column: up next + search -------------------------------- */}
+            <aside className="space-y-6">
+              <section className="card animate-fade-up px-5 py-5" style={{ animationDelay: '180ms' }}>
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
+                    <IconSparkle className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h3 className="section-title text-lg">Up next for {studentName}</h3>
+                    <p className="text-[13px] text-navy-500">
+                      {subject} · {gradeBand} path
+                    </p>
+                  </div>
+                </div>
+
+                {queue.length === 0 ? (
+                  <p className="mt-4 text-[15px] leading-relaxed text-navy-600">
+                    Every {subject} skill is mastered — amazing! Pick any skill below to
+                    review, or switch subjects.
+                  </p>
+                ) : (
+                  <ol className="mt-4 space-y-2.5">
+                    {queue.map((rec, i) => {
+                      const isActive = activeSkill?.id === rec.skill.id;
+                      return (
+                        <li key={rec.skill.id}>
+                          <button
+                            type="button"
+                            onClick={() => pickSkill(rec.skill.id)}
+                            aria-pressed={isActive}
+                            className={`w-full rounded-3xl border-2 px-4 py-3.5 text-left transition duration-200 ${
+                              isActive
+                                ? 'border-gold-500 bg-gold-50 shadow-gold'
+                                : 'border-navy-100 bg-white hover:border-gold-300 hover:bg-gold-50'
+                            }`}
+                          >
+                            <span className="flex items-start gap-3">
+                              <span
+                                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-display text-[13px] font-bold ${
+                                  i === 0
+                                    ? 'bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950'
+                                    : 'bg-navy-50 text-navy-600 ring-1 ring-navy-100'
+                                }`}
+                              >
+                                {i + 1}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-semibold leading-snug text-navy-900">
+                                  {rec.skill.name}
+                                </span>
+                                <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <span className={`pill ${LEVEL_PILLS[rec.level]}`}>{rec.level}</span>
+                                  {rec.skill.skill_code && (
+                                    <span className="font-mono text-[11px] font-semibold text-navy-400">
+                                      {rec.skill.skill_code}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="mt-1.5 block text-[13px] leading-relaxed text-navy-500">
+                                  {rec.reason}
+                                </span>
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                <p className="mt-4 text-[13px] leading-relaxed text-navy-500">
+                  The teacher recommends; you decide. Tap any skill to teach it instead.
+                </p>
+              </section>
+
+              <section className="card animate-fade-up px-5 py-5" style={{ animationDelay: '240ms' }}>
+                <h3 className="section-title text-lg">Choose a different skill</h3>
+                <label className="label mt-3">
+                  Search {subject}
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Skill name, code, or domain…"
+                    className="input rounded-full"
+                  />
+                </label>
+                {search.trim() && (
+                  <ul className="mt-3 space-y-2">
+                    {searchResults.length === 0 ? (
+                      <li className="text-sm text-navy-500">No matching skills in {subject}.</li>
+                    ) : (
+                      searchResults.map((skill) => (
+                        <li key={skill.id}>
+                          <button
+                            type="button"
+                            onClick={() => pickSkill(skill.id)}
+                            className="w-full rounded-2xl border border-navy-100 bg-white px-4 py-3 text-left transition hover:border-gold-300 hover:bg-gold-50"
+                          >
+                            <span className="block font-semibold leading-snug text-navy-900">
+                              {skill.name}
+                            </span>
+                            <span className="mt-0.5 block text-[13px] text-navy-500">
+                              {skill.grade_band ?? ''}
+                              {skill.domain ? ` · ${skill.domain}` : ''}
+                              {skill.skill_code ? ` · ${skill.skill_code}` : ''}
+                            </span>
+                          </button>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                )}
+                {student && (
+                  <div className="mt-5 flex items-center gap-3 rounded-3xl bg-cream-100 px-4 py-3.5">
+                    <Avatar firstName={student.first_name} lastName={student.last_name} />
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-navy-900">
+                        {student.first_name} {student.last_name}
+                      </p>
+                      <p className="text-[13px] text-navy-500">
+                        {gradeBand} · {student.coins} Valor Coins ·{' '}
+                        {student.reward_world === 'garage' ? 'Garage' : 'Avatar Studio'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </aside>
+          </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
