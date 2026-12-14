@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
-import { EmptyState, IconBook, IconCheck, IconSkills, IconStudents, LoadingState, PageHeader } from '../components/ui';
+import { CoinToast, EmptyState, IconBook, IconCheck, IconSkills, IconStudents, LoadingState, PageHeader } from '../components/ui';
+import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import {
   MASTERY_LEVELS,
   SUBJECTS,
@@ -156,6 +157,7 @@ export default function Skills() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
 
   // Pick the first student once loaded, and start on their grade band.
   useEffect(() => {
@@ -343,6 +345,24 @@ export default function Skills() {
     if (histErr) setError(histErr.message);
     setSavingId(null);
     reloadStudentSkills();
+    // Parent-approved mastery pays out in Valor Coins for Reward Worlds.
+    if (newLevel === 'Mastered' && previousLevel !== 'Mastered') {
+      const studentName =
+        students.find((s) => s.id === selectedStudent)?.first_name ?? 'Your student';
+      const award = await awardCoins(
+        user.id,
+        selectedStudent,
+        COIN_AWARDS.mastery,
+        `Mastered: ${skill.name}`,
+      );
+      if (award.balance !== null) {
+        setCoinToast({
+          amount: COIN_AWARDS.mastery,
+          message: `${studentName} mastered ${skill.name} — ${award.balance} coins saved up.`,
+        });
+        window.setTimeout(() => setCoinToast(null), 4800);
+      }
+    }
   }
 
   function handleStudentChange(studentId: string) {
@@ -370,6 +390,7 @@ export default function Skills() {
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
+      {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
 
       {studentsLoading || loading ? (
         <LoadingState label="Loading skills…" />

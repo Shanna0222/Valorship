@@ -4,7 +4,8 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
-import { Avatar, EmptyState, IconCalendar, IconStudents, LoadingState, PageHeader } from '../components/ui';
+import { Avatar, CoinToast, EmptyState, IconCalendar, IconStudents, LoadingState, PageHeader } from '../components/ui';
+import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import { ATTENDANCE_STATUSES, type AttendanceRecord, type AttendanceStatus } from '../lib/types';
 
 const statusStyles: Record<AttendanceStatus, { pill: string; dot: string }> = {
@@ -39,6 +40,7 @@ export default function Attendance() {
     notes: '',
   });
   const [busy, setBusy] = useState(false);
+  const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
 
   const reload = useCallback(async () => {
     if (!supabase || !user) {
@@ -99,12 +101,30 @@ export default function Attendance() {
       activity: form.activity.trim() || null,
       notes: form.notes.trim() || null,
     });
-    setBusy(false);
-    if (err) setError(err.message);
-    else {
-      setForm((f) => ({ ...f, activity: '', notes: '' }));
-      reload();
+    if (err) {
+      setBusy(false);
+      setError(err.message);
+      return;
     }
+    setForm((f) => ({ ...f, activity: '', notes: '' }));
+    reload();
+    if (form.status === 'Present') {
+      const studentName = students.find((s) => s.id === form.student_id)?.first_name ?? 'Your student';
+      const award = await awardCoins(
+        user.id,
+        form.student_id,
+        COIN_AWARDS.attendancePresent,
+        `Present day on ${form.date}`,
+      );
+      if (award.balance !== null) {
+        setCoinToast({
+          amount: COIN_AWARDS.attendancePresent,
+          message: `${studentName} showed up and earned it — ${award.balance} coins saved up.`,
+        });
+        window.setTimeout(() => setCoinToast(null), 4200);
+      }
+    }
+    setBusy(false);
   }
 
   async function handleDelete(r: AttendanceRecord) {
@@ -126,6 +146,7 @@ export default function Attendance() {
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
+      {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
 
       {studentsLoading ? (
         <LoadingState label="Loading attendance…" />

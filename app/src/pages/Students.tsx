@@ -4,13 +4,13 @@ import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import { Avatar, EmptyState, IconPlus, IconStudents, LoadingState, PageHeader } from '../components/ui';
-import type { Student } from '../lib/types';
+import type { RewardWorld, Student } from '../lib/types';
 
 export default function Students() {
   const { user, configured } = useAuth();
   const { students, loading, error, reload } = useStudents();
   const [editing, setEditing] = useState<Student | null>(null);
-  const [form, setForm] = useState({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '' });
+  const [form, setForm] = useState({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar' as RewardWorld });
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -24,13 +24,14 @@ export default function Students() {
       birth_date: s.birth_date ?? '',
       grade_level: s.grade_level ?? '',
       notes: s.notes ?? '',
+      reward_world: s.reward_world ?? 'avatar',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function resetForm() {
     setEditing(null);
-    setForm({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '' });
+    setForm({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar' });
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -45,6 +46,7 @@ export default function Students() {
       birth_date: form.birth_date || null,
       grade_level: form.grade_level.trim() || null,
       notes: form.notes.trim() || null,
+      reward_world: form.reward_world,
     };
     const { error: err } = editing
       ? await supabase.from('students').update(payload).eq('id', editing.id)
@@ -111,6 +113,36 @@ export default function Students() {
               Grade level
               <input value={form.grade_level} onChange={(e) => setForm({ ...form, grade_level: e.target.value })} className="input" placeholder="e.g. Grade 3" />
             </label>
+            <fieldset className="sm:col-span-2">
+              <legend className="label">Reward world</legend>
+              <p className="mt-1 text-[13px] text-navy-500">
+                Where Valor Coins get spent — either world is open to any student, and it can be changed anytime.
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-2.5" role="radiogroup" aria-label="Reward world">
+                {(
+                  [
+                    { value: 'avatar', label: 'Avatar Studio', hint: 'Makeup, fashion & dance' },
+                    { value: 'garage', label: 'The Garage', hint: 'Muscle cars & music' },
+                  ] as { value: RewardWorld; label: string; hint: string }[]
+                ).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.reward_world === option.value}
+                    onClick={() => setForm({ ...form, reward_world: option.value })}
+                    className={`rounded-2xl border px-4 py-2.5 text-left transition duration-200 ${
+                      form.reward_world === option.value
+                        ? 'border-gold-400 bg-gold-50 shadow-gold'
+                        : 'border-navy-200 bg-white hover:border-gold-300 hover:bg-gold-50/60'
+                    }`}
+                  >
+                    <span className="block text-sm font-bold text-navy-900">{option.label}</span>
+                    <span className="block text-xs font-medium text-navy-500">{option.hint}</span>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
             <label className="label sm:col-span-2">
               Parent notes <span className="label-hint">(optional)</span>
               <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="input" rows={2} placeholder="Strengths, interests, anything you want to remember…" />
@@ -165,6 +197,9 @@ export default function Students() {
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       <span className="pill bg-gold-50 text-gold-700 ring-gold-200">
                         {s.grade_level ?? 'Grade not set'}
+                      </span>
+                      <span className="pill bg-navy-50 text-navy-600 ring-navy-200">
+                        {s.reward_world === 'garage' ? 'The Garage' : 'Avatar Studio'} · {s.coins ?? 0} coins
                       </span>
                       {s.birth_date && (
                         <span className="text-xs font-medium text-navy-400">Born {s.birth_date}</span>

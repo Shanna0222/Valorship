@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
-import { Avatar, EmptyState, IconGradebook, IconStudents, LoadingState, PageHeader } from '../components/ui';
+import { Avatar, CoinToast, EmptyState, IconGradebook, IconStudents, LoadingState, PageHeader } from '../components/ui';
+import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import { SUBJECTS, letterGrade, percentage, type GradebookEntry, type Subject } from '../lib/types';
 
 const SUBJECT_STYLES: Record<Subject, { pill: string; bar: string; dot: string }> = {
@@ -38,6 +39,7 @@ export default function Gradebook() {
     notes: '',
   });
   const [busy, setBusy] = useState(false);
+  const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
 
   const reload = useCallback(async () => {
     if (!supabase || !user) {
@@ -111,12 +113,32 @@ export default function Gradebook() {
       points_possible: Number(form.points_possible),
       notes: form.notes.trim() || null,
     });
-    setBusy(false);
-    if (err) setError(err.message);
-    else {
-      setForm((f) => ({ ...f, assignment_name: '', score: '', notes: '' }));
-      reload();
+    if (err) {
+      setBusy(false);
+      setError(err.message);
+      return;
     }
+    const pct = percentage(Number(form.score), Number(form.points_possible));
+    const assignmentName = form.assignment_name.trim();
+    setForm((f) => ({ ...f, assignment_name: '', score: '', notes: '' }));
+    reload();
+    if (pct >= 90) {
+      const studentName = students.find((s) => s.id === form.student_id)?.first_name ?? 'Your student';
+      const award = await awardCoins(
+        user.id,
+        form.student_id,
+        COIN_AWARDS.grade90,
+        `${pct}% on ${assignmentName}`,
+      );
+      if (award.balance !== null) {
+        setCoinToast({
+          amount: COIN_AWARDS.grade90,
+          message: `${studentName} scored ${pct}% — ${award.balance} coins saved up.`,
+        });
+        window.setTimeout(() => setCoinToast(null), 4200);
+      }
+    }
+    setBusy(false);
   }
 
   async function handleDelete(entry: GradebookEntry) {
@@ -138,6 +160,7 @@ export default function Gradebook() {
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
+      {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
 
       {studentsLoading ? (
         <LoadingState label="Loading gradebook…" />
