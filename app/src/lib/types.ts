@@ -182,3 +182,21 @@ export function letterGrade(pct: number): string {
   if (pct >= 60) return 'D';
   return 'F';
 }
+
+/* ---------------------------------------------------------------------------
+   AI Teacher + workbook practice. A practice session is evidence of work;
+   it never changes a grade or mastery level by itself — the parent still
+   approves every advancement.
+--------------------------------------------------------------------------- */
+
+export interface PracticeSession {
+  id: string;
+  parent_id: string;
+  student_id: string;
+  skill_id: string;
+  subject: Subject;
+  total: number;
+  correct: number;
+  score_pct: number;
+  created_at: string;
+}
