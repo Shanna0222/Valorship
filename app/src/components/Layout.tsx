@@ -6,6 +6,7 @@ import {
   IconHeart,
   IconHome,
   IconReports,
+  IconRewards,
   IconSkills,
   IconStudents,
   ShieldMark,
@@ -19,6 +20,7 @@ const NAV = [
   { to: '/gradebook', label: 'Gradebook', end: false, Icon: IconGradebook },
   { to: '/skills', label: 'Skill Mastery', end: false, Icon: IconSkills },
   { to: '/reports', label: 'Reports', end: false, Icon: IconReports },
+  { to: '/rewards', label: 'Reward Worlds', end: false, Icon: IconRewards },
 ];
 
 export default function Layout() {

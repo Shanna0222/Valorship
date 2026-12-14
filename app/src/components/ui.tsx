@@ -244,3 +244,61 @@ export function LoadingState({ label = 'Loading…' }: { label?: string }) {
     </div>
   );
 }
+
+/* ---------------------------------------------------------------------------
+   Reward Worlds shared bits: nav icon, gold coin, celebration toast.
+--------------------------------------------------------------------------- */
+
+export const IconRewards = base(
+  <>
+    <path d="M12 3.5 14 8l4.8.6-3.5 3.3 1 4.8L12 14.3l-4.3 2.4 1-4.8L5.2 8.6 10 8Z" />
+    <circle cx="12" cy="19.5" r="2.3" />
+  </>,
+);
+
+/** A shiny gold Valor Coin with a V, drawn in SVG. */
+export function ValorCoin({ className = 'h-8 w-8' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 48 48" className={className} role="img" aria-label="Valor Coin">
+      <defs>
+        <radialGradient id="coin-face" cx="0.35" cy="0.3" r="0.95">
+          <stop offset="0" stopColor="#fdf3d3" />
+          <stop offset="0.45" stopColor="#f0d79a" />
+          <stop offset="0.8" stopColor="#d3a13d" />
+          <stop offset="1" stopColor="#a8741a" />
+        </radialGradient>
+      </defs>
+      <circle cx="24" cy="24" r="21.5" fill="url(#coin-face)" stroke="#855a17" strokeWidth="1.6" />
+      <circle cx="24" cy="24" r="17" fill="none" stroke="#fff7dd" strokeWidth="1.4" opacity="0.85" />
+      <circle cx="24" cy="24" r="17" fill="none" stroke="#a8741a" strokeWidth="0.8" strokeDasharray="2.5 3" opacity="0.7" />
+      <path fill="#855a17" d="M15.5 15h5.2l3.3 11.4L27.3 15h5.2l-6.2 17h-4.6Z" />
+      <ellipse cx="17" cy="13" rx="6" ry="3.4" fill="#ffffff" opacity="0.5" transform="rotate(-24 17 13)" />
+    </svg>
+  );
+}
+
+/** Fixed celebration toast shown when Valor Coins are earned. */
+export function CoinToast({
+  amount,
+  message,
+}: {
+  amount: number;
+  message: string;
+}) {
+  return (
+    <div
+      role="status"
+      className="animate-toast-rise no-print fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3.5 rounded-full border border-gold-200 bg-navy-950/95 py-2.5 pl-3 pr-6 text-white shadow-lift backdrop-blur"
+    >
+      <span className="animate-coin-pop relative inline-flex overflow-hidden rounded-full">
+        <ValorCoin className="h-11 w-11" />
+      </span>
+      <span>
+        <span className="block font-display text-lg font-bold leading-tight text-gold-200">
+          +{amount} Valor Coins!
+        </span>
+        <span className="block text-xs font-medium text-navy-100">{message}</span>
+      </span>
+    </div>
+  );
+}
