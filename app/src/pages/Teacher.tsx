@@ -13,6 +13,8 @@ import {
   IconBook,
   IconCheck,
   IconPrinter,
+  IconSpeaker,
+  IconStop,
   IconSparkle,
   IconStudents,
   IconTeacher,
@@ -21,6 +23,17 @@ import {
   ValorCoin,
 } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
+import {
+  getEnglishVoices,
+  isSpeechSupported,
+  loadAutoRead,
+  loadVoiceURI,
+  onVoicesChanged,
+  saveAutoRead,
+  saveVoiceURI,
+  speak,
+  stopSpeaking,
+} from '../lib/speech';
 import {
   lessonOpener,
   lessonSteps,
@@ -157,6 +170,14 @@ export default function Teacher() {
   const [error, setError] = useState<string | null>(null);
   const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
   const [tab, setTab] = useState<'teacher' | 'multiplication'>('teacher');
+  // Teacher voice (read-aloud) ----------------------------------------------
+  const [autoRead, setAutoRead] = useState<boolean>(() => loadAutoRead());
+  const [voiceURI, setVoiceURI] = useState<string | null>(() => loadVoiceURI());
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => getEnglishVoices());
+  const [speaking, setSpeaking] = useState<'lesson' | 'question' | 'feedback' | null>(null);
+  const speechSupported = isSpeechSupported();
+  const autoLessonRef = useRef<string | null>(null);
+  const autoQuestionRef = useRef<string | null>(null);
   const [showBoard, setShowBoard] = useState(false);
 
   // Practice session state ---------------------------------------------------
@@ -178,6 +199,15 @@ export default function Teacher() {
   const student = students.find((s) => s.id === selectedStudent);
   const studentName = student?.first_name ?? 'Student';
   const gradeBand = normalizeGrade(student?.grade_level);
+
+  useEffect(() => {
+    const refreshVoices = () => setVoices(getEnglishVoices());
+    refreshVoices();
+    return onVoicesChanged(refreshVoices);
+  }, []);
+
+  // Never keep talking after leaving the page.
+  useEffect(() => () => stopSpeaking(), []);
 
   useEffect(() => {
     if (!selectedStudent && students.length > 0) setSelectedStudent(students[0].id);
@@ -277,6 +307,8 @@ export default function Teacher() {
   }, [skills, subject, search]);
 
   function resetToLesson() {
+    stopSpeaking();
+    setSpeaking(null);
     setPhase('lesson');
     setQuestions([]);
     setQIndex(0);
@@ -314,6 +346,9 @@ export default function Teacher() {
 
   function startPractice() {
     if (!activeSkill) return;
+    stopSpeaking();
+    setSpeaking(null);
+    autoQuestionRef.current = null;
     setQuestions(generatePracticeSet(activeSkill, PRACTICE_COUNT));
     setQIndex(0);
     setInput('');
@@ -351,6 +386,94 @@ export default function Teacher() {
     return { count: undefined as number | undefined, hint: undefined as string | undefined };
   }, [currentQuestion]);
 
+  function lessonSpeechText(): string {
+    if (!activeSkill) return '';
+    const steps = lessonSteps(activeSkill, studentName)
+      .map((step, i) => `Step ${i + 1}. ${step}`)
+      .join(' ');
+    const goal = activeSkill.mastery_requirement
+      ? ` Your goal is: ${activeSkill.mastery_requirement}`
+      : '';
+    return `${lessonOpener(activeSkill, studentName)} ${steps}${goal} When you are ready, tap Start workbook practice.`;
+  }
+
+  function questionSpeechText(question: PracticeQuestion): string {
+    const passage = question.passage ? `Read this first. ${question.passage} ` : '';
+    const choices = question.choices
+      ? ` Your choices are: ${question.choices
+          .map((choice, i) => `${String.fromCharCode(65 + i)}. ${choice}`)
+          .join('. ')}.`
+      : '';
+    return `${passage}${question.prompt}${choices}`;
+  }
+
+  function speakLesson() {
+    if (!activeSkill) return;
+    setSpeaking('lesson');
+    speak(lessonSpeechText(), { voiceURI, onEnd: () => setSpeaking(null) });
+  }
+
+  function speakQuestion() {
+    if (!currentQuestion) return;
+    setSpeaking('question');
+    speak(questionSpeechText(currentQuestion), {
+      voiceURI,
+      onEnd: () => setSpeaking(null),
+    });
+  }
+
+  function stopTeacherVoice() {
+    stopSpeaking();
+    setSpeaking(null);
+  }
+
+  function handleAutoReadToggle(on: boolean) {
+    setAutoRead(on);
+    saveAutoRead(on);
+    if (!on) {
+      stopTeacherVoice();
+      return;
+    }
+    // Turning it on counts as the tap browsers want before audio plays.
+    if (tab === 'teacher' && phase === 'lesson' && activeSkill) {
+      autoLessonRef.current = `${selectedStudent}:${activeSkill.id}`;
+      speakLesson();
+    } else if (tab === 'teacher' && phase === 'practice' && currentQuestion) {
+      autoQuestionRef.current = `${selectedStudent}:${qIndex}:${currentQuestion.prompt}`;
+      speakQuestion();
+    }
+  }
+
+  // Auto-read: lesson on load / skill change.
+  useEffect(() => {
+    if (!autoRead || !speechSupported || tab !== 'teacher' || phase !== 'lesson' || !activeSkill) {
+      return;
+    }
+    const key = `${selectedStudent}:${activeSkill.id}`;
+    if (autoLessonRef.current === key) return;
+    autoLessonRef.current = key;
+    setSpeaking('lesson');
+    speak(lessonSpeechText(), { voiceURI, onEnd: () => setSpeaking(null) });
+    // lessonSpeechText reads current skill/student; key guards repeats.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRead, speechSupported, tab, phase, activeSkill?.id, selectedStudent]);
+
+  // Auto-read: each practice question when it appears.
+  useEffect(() => {
+    if (!autoRead || !speechSupported || tab !== 'teacher' || phase !== 'practice' || !currentQuestion) {
+      return;
+    }
+    const key = `${selectedStudent}:${qIndex}:${currentQuestion.prompt}`;
+    if (autoQuestionRef.current === key) return;
+    autoQuestionRef.current = key;
+    setSpeaking('question');
+    speak(questionSpeechText(currentQuestion), {
+      voiceURI,
+      onEnd: () => setSpeaking(null),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRead, speechSupported, tab, phase, qIndex, currentQuestion?.prompt, selectedStudent]);
+
   function checkCurrent() {
     if (!currentQuestion || feedback?.kind === 'correct' || feedback?.kind === 'revealed') return;
     const given = currentQuestion.kind === 'choice' ? (selectedChoice ?? '') : input;
@@ -359,25 +482,31 @@ export default function Teacher() {
     if (checkAnswer(currentQuestion, given)) {
       if (attempts === 0) setFirstTryCorrect((n) => n + 1);
       setCorrectCount((n) => n + 1);
-      setFeedback({
-        kind: 'correct',
-        message: `${PRAISE[Math.floor(Math.random() * PRAISE.length)]} ${currentQuestion.explanation}`,
-      });
+      const message = `${PRAISE[Math.floor(Math.random() * PRAISE.length)]} ${currentQuestion.explanation}`;
+      setFeedback({ kind: 'correct', message });
+      if (autoRead && speechSupported) {
+        setSpeaking('feedback');
+        speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
+      }
       return;
     }
 
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
     if (nextAttempts >= 2) {
-      setFeedback({
-        kind: 'revealed',
-        message: `Good effort! The answer is ${currentQuestion.answer}${currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}. ${currentQuestion.explanation}`,
-      });
+      const message = `Good effort! The answer is ${currentQuestion.answer}${currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}. ${currentQuestion.explanation}`;
+      setFeedback({ kind: 'revealed', message });
+      if (autoRead && speechSupported) {
+        setSpeaking('feedback');
+        speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
+      }
     } else {
-      setFeedback({
-        kind: 'wrong',
-        message: `Not quite — you've got this. Hint: ${currentQuestion.hint}`,
-      });
+      const message = `Not quite — you've got this. Hint: ${currentQuestion.hint}`;
+      setFeedback({ kind: 'wrong', message });
+      if (autoRead && speechSupported) {
+        setSpeaking('feedback');
+        speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
+      }
       setSelectedChoice(null);
     }
   }
@@ -432,6 +561,8 @@ export default function Teacher() {
   }
 
   function nextQuestion() {
+    stopSpeaking();
+    setSpeaking(null);
     if (qIndex + 1 >= questions.length) {
       finishSession(correctCount, firstTryCorrect);
       return;
@@ -564,7 +695,7 @@ export default function Teacher() {
               type="button"
               role="tab"
               aria-selected={tab === 'teacher'}
-              onClick={() => setTab('teacher')}
+              onClick={() => { stopTeacherVoice(); setTab('teacher'); }}
               className={`chip-filter inline-flex min-h-[48px] items-center gap-2 px-5 text-[15px] ${
                 tab === 'teacher'
                   ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
@@ -578,7 +709,7 @@ export default function Teacher() {
               type="button"
               role="tab"
               aria-selected={tab === 'multiplication'}
-              onClick={() => setTab('multiplication')}
+              onClick={() => { stopTeacherVoice(); setTab('multiplication'); }}
               className={`chip-filter inline-flex min-h-[48px] items-center gap-2 px-5 text-[15px] ${
                 tab === 'multiplication'
                   ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
@@ -637,6 +768,63 @@ export default function Teacher() {
             </div>
           </div>
 
+          {/* Teacher voice controls ---------------------------------------- */}
+          <div className="card animate-fade-up mt-6 px-5 py-4 sm:px-6" style={{ animationDelay: '110ms' }}>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <span className="inline-flex items-center gap-2.5 font-display text-lg font-semibold text-navy-900">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
+                  <IconSpeaker className="h-5 w-5" />
+                </span>
+                Teacher voice
+              </span>
+              {speechSupported ? (
+                <>
+                  <label className="inline-flex min-h-[48px] cursor-pointer items-center gap-3 text-[15px] font-semibold text-navy-800">
+                    <input
+                      type="checkbox"
+                      checked={autoRead}
+                      onChange={(e) => handleAutoReadToggle(e.target.checked)}
+                      className="h-6 w-6 rounded accent-[#a8741a]"
+                    />
+                    Read lessons &amp; questions aloud automatically
+                  </label>
+                  {voices.length > 1 && (
+                    <label className="label">
+                      Voice
+                      <select
+                        value={voiceURI ?? ''}
+                        onChange={(e) => {
+                          const uri = e.target.value || null;
+                          setVoiceURI(uri);
+                          saveVoiceURI(uri);
+                        }}
+                        className="input w-auto max-w-[260px] rounded-full font-semibold"
+                      >
+                        <option value="">Warm teacher voice (auto)</option>
+                        {voices.map((voice) => (
+                          <option key={voice.voiceURI} value={voice.voiceURI}>
+                            {voice.name} ({voice.lang})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {speaking && (
+                    <button type="button" onClick={stopTeacherVoice} className="btn-ghost px-5 py-2.5">
+                      <IconStop className="h-4 w-4" />
+                      Stop voice
+                    </button>
+                  )}
+                </>
+              ) : (
+                <p className="text-[15px] font-medium text-navy-600">
+                  Read-aloud voice is not supported in this browser. Try Chrome or Edge to hear
+                  your teacher talk.
+                </p>
+              )}
+            </div>
+          </div>
+
           {tab === 'multiplication' && student && user ? (
             <div className="mt-6">
               <MultiplicationTab
@@ -645,6 +833,8 @@ export default function Teacher() {
                 userId={user.id}
                 gradeBand={gradeBand}
                 skills={skills}
+                autoRead={autoRead}
+                voiceURI={voiceURI}
                 onCoinsAwarded={(amount, message) => {
                   setCoinToast({ amount, message });
                   window.setTimeout(() => setCoinToast(null), 4800);
@@ -732,6 +922,18 @@ export default function Teacher() {
                     )}
 
                     <div className="mt-7 flex flex-wrap gap-3">
+                      {speechSupported &&
+                        (speaking === 'lesson' ? (
+                          <button type="button" onClick={stopTeacherVoice} className="btn-navy px-7 py-3.5 text-base">
+                            <IconStop className="h-5 w-5" />
+                            Stop teacher voice
+                          </button>
+                        ) : (
+                          <button type="button" onClick={speakLesson} className="btn-navy px-7 py-3.5 text-base">
+                            <IconSpeaker className="h-6 w-6" />
+                            Listen to your teacher
+                          </button>
+                        ))}
                       <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base">
                         <IconBook className="h-5 w-5" />
                         Start workbook practice
@@ -803,6 +1005,24 @@ export default function Teacher() {
                   <p className="mt-6 whitespace-pre-wrap font-display text-2xl font-semibold leading-snug text-navy-900 sm:text-[1.7rem]">
                     {currentQuestion.prompt}
                   </p>
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      onClick={speaking === 'question' ? stopTeacherVoice : speakQuestion}
+                      className="btn-ghost mt-4 min-h-[52px] px-6 py-3 text-base"
+                      aria-label="Hear this question read aloud"
+                    >
+                      {speaking === 'question' ? (
+                        <>
+                          <IconStop className="h-5 w-5" /> Stop voice
+                        </>
+                      ) : (
+                        <>
+                          <IconSpeaker className="h-6 w-6" /> Hear the question
+                        </>
+                      )}
+                    </button>
+                  )}
 
                   {currentQuestion.kind === 'choice' ? (
                     <div className="mt-6 grid gap-3 sm:grid-cols-2">
