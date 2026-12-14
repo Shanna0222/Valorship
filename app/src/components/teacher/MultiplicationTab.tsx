@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { awardCoins } from '../../lib/rewards';
+import { postGrades } from '../../lib/gradebook';
 import { IconArrowRight, IconCheck, IconSparkle, IconSpeaker, IconStop, ValorCoin } from '../ui';
 import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import DrawingBoard from './DrawingBoard';
@@ -74,6 +75,7 @@ export default function MultiplicationTab({
   const [correctCount, setCorrectCount] = useState(0);
   const [finished, setFinished] = useState(false);
   const [coinsEarned, setCoinsEarned] = useState(0);
+  const [gradePosted, setGradePosted] = useState<string | null>(null);
   const finishedRef = useRef(false);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const answerInputRef = useRef<HTMLInputElement>(null);
@@ -160,6 +162,7 @@ export default function MultiplicationTab({
     setFirstTryCorrect(0);
     setCorrectCount(0);
     setCoinsEarned(0);
+    setGradePosted(null);
     setFinished(false);
     finishedRef.current = false;
   }
@@ -214,6 +217,24 @@ export default function MultiplicationTab({
     setFinished(true);
 
     const total = facts.length || QUESTION_COUNT;
+    const tableLabel = tableChoice === 'mixed' ? 'mixed tables' : `${tableChoice}s`;
+    // Teacher posts the grade straight to the gradebook.
+    const gradeErr = await postGrades([
+      {
+        parentId: userId,
+        studentId,
+        subject: 'Math',
+        assignmentName: `Multiplication practice — ${tableLabel}`,
+        score: finalCorrect,
+        pointsPossible: total,
+        notes: `AI Teacher · ${Math.round((finalCorrect / total) * 100)}%`,
+      },
+    ]);
+    if (!gradeErr) {
+      setGradePosted(
+        `Posted to gradebook: ${finalCorrect}/${total} (${Math.round((finalCorrect / total) * 100)}%)`,
+      );
+    }
     // Save as practice evidence against the multiplication skill, if found.
     if (supabase && evidenceSkill) {
       await supabase.from('practice_sessions').insert({
@@ -583,6 +604,11 @@ export default function MultiplicationTab({
                 </span>
               )}
             </div>
+            {gradePosted && (
+              <p className="mt-4 font-semibold text-emerald-700">
+                ✓ {gradePosted}. Grades post automatically — you decide mastery.
+              </p>
+            )}
             <button type="button" onClick={startPractice} className="btn-primary mt-6 px-7 py-3.5 text-base">
               Practice again
               <IconArrowRight className="h-5 w-5" />

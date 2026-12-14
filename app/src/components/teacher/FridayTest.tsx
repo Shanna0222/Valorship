@@ -4,6 +4,7 @@ import DrawingBoard from './DrawingBoard';
 import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
 import { awardCoins } from '../../lib/rewards';
+import { postGrades } from '../../lib/gradebook';
 import { speak, stopSpeaking } from '../../lib/speech';
 import {
   SUBJECTS,
@@ -20,7 +21,8 @@ import {
    plus in-progress skills). Questions reuse the aligned practice generator,
    so they only ask about content the lessons taught. No hints during the
    test; feedback and missed-question review come at the end. Results save
-   as practice evidence; adding to the gradebook is parent-confirmed only.
+   as practice evidence and grades post to the gradebook automatically.
+   Mastery stays parent-only.
 --------------------------------------------------------------------------- */
 
 interface TestQuestion extends PracticeQuestion {
@@ -87,7 +89,7 @@ export default function FridayTest({
   const [showBoard, setShowBoard] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [saveNote, setSaveNote] = useState<string | null>(null);
-  const [gradebookState, setGradebookState] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
+  const [gradesPosted, setGradesPosted] = useState<string | null>(null);
   const finishedRef = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
 
@@ -227,7 +229,7 @@ export default function FridayTest({
     setSelectedChoice(null);
     setSubmitted(false);
     setSaveNote(null);
-    setGradebookState('idle');
+    setGradesPosted(null);
     finishedRef.current = false;
     setPhase('test');
   }
@@ -292,7 +294,7 @@ export default function FridayTest({
       correct: checkAnswer(q, finalAnswers[i] ?? ''),
     }));
 
-    // Save evidence per skill (never changes grades or mastery).
+    // Save evidence per skill (mastery stays parent-only).
     if (supabase) {
       const bySkill = new Map<string, { skill: Skill; total: number; correct: number }>();
       graded.forEach(({ question, correct }) => {
@@ -319,6 +321,35 @@ export default function FridayTest({
         onEvidenceSaved();
         loadWeek();
       }
+    }
+
+    // Teacher posts Friday Test grades per subject automatically.
+    const breakdown = SUBJECTS.map((subject) => {
+      const rows = graded.filter((g) => g.question.subject === subject);
+      return { subject, correct: rows.filter((g) => g.correct).length, total: rows.length };
+    }).filter((b) => b.total > 0);
+    const overallPct = questions.length
+      ? Math.round((graded.filter((g) => g.correct).length / questions.length) * 100)
+      : 0;
+    const gradeErr = await postGrades(
+      breakdown.map((b) => ({
+        parentId: userId,
+        studentId: student.id,
+        subject: b.subject,
+        assignmentName: `Friday Test — week of ${formatDate(monday)}`,
+        score: b.correct,
+        pointsPossible: b.total,
+        notes: `Friday Test · AI Teacher · ${Math.round((b.correct / b.total) * 100)}% (${overallPct}% overall)`,
+      })),
+    );
+    if (gradeErr) {
+      setSaveNote((prev) =>
+        prev ? `${prev} Grades could not be posted: ${gradeErr}` : `Grades could not be posted to the gradebook: ${gradeErr}`,
+      );
+    } else {
+      setGradesPosted(
+        `Posted to gradebook: ${breakdown.map((b) => `${b.subject} ${b.correct}/${b.total}`).join(' · ')}`,
+      );
     }
 
     const award = await awardCoins(
@@ -358,33 +389,6 @@ export default function FridayTest({
     setSubmitted(false);
   }
 
-  async function addToGradebook() {
-    if (!supabase || gradebookState === 'saving' || gradebookState === 'done') return;
-    const ok = window.confirm(
-      `Add Friday Test grades to ${student.first_name}'s gradebook?\n\n` +
-        subjectBreakdown.map((b) => `${b.subject}: ${b.correct}/${b.total}`).join('\n') +
-        '\n\nThis is your decision as the parent — Valorship never grades automatically.',
-    );
-    if (!ok) return;
-    setGradebookState('saving');
-    const today = new Date();
-    const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    const rows = subjectBreakdown
-      .filter((b) => b.total > 0)
-      .map((b) => ({
-        parent_id: userId,
-        student_id: student.id,
-        assignment_name: `Friday Test — week of ${formatDate(monday)}`,
-        subject: b.subject,
-        date: dateStr,
-        score: b.correct,
-        points_possible: b.total,
-        notes: `Weekly test from skills practiced this week (${scorePct}% overall).`,
-      }));
-    const { error: err } = await supabase.from('gradebook_entries').insert(rows);
-    setGradebookState(err ? 'error' : 'done');
-    if (err) setSaveNote(`Gradebook entry failed: ${err.message}`);
-  }
 
   const boardGroups = useMemo(() => {
     const prompt = current?.prompt ?? '';
@@ -727,19 +731,13 @@ export default function FridayTest({
 
             {saveNote && <p className="alert-error mt-5">{saveNote}</p>}
 
+            {gradesPosted && (
+              <div className="alert-success mt-7">
+                <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
+                <span>{gradesPosted}. Grades post automatically — you decide mastery.</span>
+              </div>
+            )}
             <div className="mt-7 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={addToGradebook}
-                disabled={gradebookState === 'saving' || gradebookState === 'done'}
-                className="btn-navy min-h-[56px] px-7 py-3.5 text-base disabled:opacity-60"
-              >
-                {gradebookState === 'done'
-                  ? 'Added to gradebook ✓'
-                  : gradebookState === 'saving'
-                    ? 'Adding…'
-                    : 'Add to gradebook'}
-              </button>
               <button
                 type="button"
                 onClick={() => setPhase('overview')}
@@ -749,8 +747,9 @@ export default function FridayTest({
               </button>
             </div>
             <p className="mt-3 text-sm text-navy-500">
-              Adding to the gradebook is your choice as the parent — the test never grades itself.
-              Evidence has been saved to practice history.
+              Grades post automatically. You decide mastery — mark skills Mastered or Practicing
+              from the lesson results or Skill Mastery. Evidence has been saved to practice
+              history.
             </p>
           </div>
         )}
