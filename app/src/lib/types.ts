@@ -114,13 +114,51 @@ export const MASTERY_LEVELS: MasteryLevel[] = [
   'Mastered',
 ];
 
-export type AttendanceStatus = 'Present' | 'Absent' | 'Excused' | 'Educational Activity';
+export type AttendanceStatus =
+  | 'Present'
+  | 'Absent'
+  | 'Excused'
+  | 'Educational Activity'
+  | 'Field Trip'
+  | 'Learning Videos'
+  | 'Reading Day';
 
 export const ATTENDANCE_STATUSES: AttendanceStatus[] = [
   'Present',
   'Absent',
   'Excused',
   'Educational Activity',
+  'Field Trip',
+  'Learning Videos',
+  'Reading Day',
+];
+
+/** Statuses that count as a school day attended (for attendance rate). */
+export const ATTENDED_STATUSES: AttendanceStatus[] = [
+  'Present',
+  'Educational Activity',
+  'Field Trip',
+  'Learning Videos',
+  'Reading Day',
+];
+
+/** How the work was done — independent vs assisted tracking is core Valorship. */
+export type WorkType = 'Independent' | 'Parent Assisted' | 'AI Assisted' | 'Group Work';
+
+export const WORK_TYPES: WorkType[] = [
+  'Independent',
+  'Parent Assisted',
+  'AI Assisted',
+  'Group Work',
+];
+
+export const TEACHER_NOTE_CHIPS: string[] = [
+  'Excellent effort',
+  'Read independently',
+  'Needed assistance',
+  'Needs review',
+  'Great improvement',
+  'Worked carefully',
 ];
 
 export interface Profile {
@@ -147,6 +185,8 @@ export interface Student {
   coins: number;
   /** Total Valor Coins ever earned. */
   lifetime_coins: number;
+  /** Parent can turn the badge system off (schema-v2; may be undefined pre-migration). */
+  badges_enabled?: boolean;
   created_at: string;
 }
 
@@ -220,7 +260,64 @@ export interface GradebookEntry {
   score: number;
   points_possible: number;
   notes: string | null;
+  /** schema-v2; undefined on rows fetched before the migration runs. */
+  work_type?: WorkType;
+  /** schema-v2 teacher note (quick-pick chip and/or free text). */
+  teacher_notes?: string | null;
   created_at: string;
+}
+
+/* ---------------------------------------------------------------------------
+   Parent approval queue (schema-v2): the system recommends advancement,
+   the parent approves or denies. Advancement never happens automatically.
+--------------------------------------------------------------------------- */
+
+export type RecommendationStatus = 'pending' | 'approved' | 'denied';
+
+export interface MasteryRecommendation {
+  id: string;
+  parent_id: string;
+  student_id: string;
+  skill_id: string | null;
+  subject: Subject | string | null;
+  kind: 'mastery' | 'advancement';
+  reason: string;
+  score_pct: number | null;
+  status: RecommendationStatus;
+  parent_note: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface StudentBadge {
+  id: string;
+  parent_id: string;
+  student_id: string;
+  badge_key: string;
+  earned_at: string;
+}
+
+export interface CustomReward {
+  id: string;
+  parent_id: string;
+  student_id: string | null;
+  name: string;
+  description: string | null;
+  cost: number;
+  active: boolean;
+  created_at: string;
+}
+
+export interface RewardRedemption {
+  id: string;
+  parent_id: string;
+  student_id: string;
+  custom_reward_id: string;
+  reward_name: string;
+  cost: number;
+  status: 'pending' | 'fulfilled' | 'cancelled';
+  created_at: string;
+  decided_at: string | null;
 }
 
 export interface Skill {

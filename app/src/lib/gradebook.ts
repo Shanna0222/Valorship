@@ -28,7 +28,7 @@ function todayStr(): string {
 export async function postGrades(posts: GradePost[]): Promise<string | null> {
   if (!supabase || posts.length === 0) return null;
   const date = todayStr();
-  const rows = posts.map((p) => ({
+  const baseRows = posts.map((p) => ({
     parent_id: p.parentId,
     student_id: p.studentId,
     assignment_name: p.assignmentName,
@@ -38,8 +38,18 @@ export async function postGrades(posts: GradePost[]): Promise<string | null> {
     points_possible: p.pointsPossible,
     notes: p.notes,
   }));
-  const { error } = await supabase.from('gradebook_entries').insert(rows);
-  return error ? error.message : null;
+  // Teacher-posted work is AI Assisted by definition (parent can edit later).
+  const { error } = await supabase
+    .from('gradebook_entries')
+    .insert(baseRows.map((row) => ({ ...row, work_type: 'AI Assisted' })));
+  if (!error) return null;
+  // Pre-schema-v2 databases have no work_type column — retry without it so
+  // grade posting never breaks.
+  if (/work_type|schema cache|column/i.test(error.message)) {
+    const { error: retryErr } = await supabase.from('gradebook_entries').insert(baseRows);
+    return retryErr ? retryErr.message : null;
+  }
+  return error.message;
 }
 
 /** Tag shown in the gradebook for teacher-posted entries, or null. */
