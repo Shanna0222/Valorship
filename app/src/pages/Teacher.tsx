@@ -50,6 +50,8 @@ import {
 } from '../lib/practice';
 import {
   SUBJECTS,
+  SUBJECT_META,
+  subjectsForGrade,
   type MasteryLevel,
   type PracticeSession,
   type Skill,
@@ -72,12 +74,9 @@ const COIN_SESSION_CAP = 20;
 type Phase = 'lesson' | 'practice' | 'results';
 type Feedback = { kind: 'correct' | 'wrong' | 'revealed'; message: string } | null;
 
-const SUBJECT_DOTS: Record<Subject, string> = {
-  Math: 'bg-indigo-500',
-  'Reading / Language Arts': 'bg-rose-500',
-  Science: 'bg-teal-500',
-  'Social Studies': 'bg-amber-500',
-};
+const SUBJECT_DOTS: Record<Subject, string> = Object.fromEntries(
+  SUBJECTS.map((s) => [s, SUBJECT_META[s].dot]),
+) as Record<Subject, string>;
 
 const LEVEL_PILLS: Record<MasteryLevel, string> = {
   'Not Introduced': 'bg-navy-50 text-navy-500 ring-navy-200',
@@ -444,6 +443,7 @@ export default function Teacher() {
   }
 
   function questionSpeechText(question: PracticeQuestion): string {
+    if (question.speakText) return question.speakText;
     const passage = question.passage ? `Read this first. ${question.passage} ` : '';
     const choices = question.choices
       ? ` Your choices are: ${question.choices
@@ -830,7 +830,7 @@ export default function Teacher() {
               <div className={tab !== 'teacher' ? 'hidden' : ''}>
                 <span className="label">Subject</span>
                 <div className="mt-1.5 flex flex-wrap gap-2">
-                  {SUBJECTS.map((s) => (
+                  {subjectsForGrade(gradeBand === 'Kindergarten' ? 0 : Number(gradeBand.replace('Grade ', ''))).map((s) => (
                     <button
                       key={s}
                       type="button"

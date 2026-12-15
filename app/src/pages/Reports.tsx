@@ -17,6 +17,7 @@ import {
   ATTENDANCE_STATUSES,
   MASTERY_LEVELS,
   SUBJECTS,
+  SUBJECT_META,
   letterGrade,
   percentage,
   type AttendanceRecord,
@@ -37,12 +38,9 @@ const PERIODS: { value: Period; label: string; days: number | null }[] = [
   { value: 'all', label: 'All time', days: null },
 ];
 
-const SUBJECT_DOTS: Record<Subject, string> = {
-  Math: 'bg-indigo-500',
-  'Reading / Language Arts': 'bg-rose-500',
-  Science: 'bg-teal-500',
-  'Social Studies': 'bg-amber-500',
-};
+const SUBJECT_DOTS: Record<Subject, string> = Object.fromEntries(
+  SUBJECTS.map((s) => [s, SUBJECT_META[s].dot]),
+) as Record<Subject, string>;
 
 const MASTERY_BARS: Record<MasteryLevel, string> = {
   'Not Introduced': 'bg-navy-200',
@@ -124,7 +122,7 @@ export default function Reports() {
           ) / 10
         : null;
       return { subject, average, count: rows.length };
-    });
+    }).filter((s) => s.count > 0);
     const overall = gr.length
       ? Math.round(
           (gr.reduce((sum, e) => sum + percentage(Number(e.score), Number(e.points_possible)), 0) /

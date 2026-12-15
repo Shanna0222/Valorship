@@ -8,6 +8,8 @@ import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import {
   MASTERY_LEVELS,
   SUBJECTS,
+  SUBJECT_META,
+  subjectsForGrade,
   type MasteryLevel,
   type Skill,
   type StudentSkill,
@@ -60,28 +62,7 @@ const levelStyles: Record<MasteryLevel, { pill: string; segment: string }> = {
   },
 };
 
-const SUBJECT_HEADERS: Record<Subject, { band: string; dot: string; blurb: string }> = {
-  Math: {
-    band: 'from-indigo-600/10 via-indigo-50 to-transparent',
-    dot: 'bg-indigo-500',
-    blurb: 'Counting to advanced mathematics, one sure step at a time.',
-  },
-  'Reading / Language Arts': {
-    band: 'from-rose-500/10 via-rose-50 to-transparent',
-    dot: 'bg-rose-500',
-    blurb: 'Phonics to literature — words that open every other door.',
-  },
-  Science: {
-    band: 'from-teal-500/10 via-teal-50 to-transparent',
-    dot: 'bg-teal-500',
-    blurb: 'Wonder first: earth, life, and the physical world.',
-  },
-  'Social Studies': {
-    band: 'from-amber-500/10 via-amber-50 to-transparent',
-    dot: 'bg-amber-500',
-    blurb: 'Geography, history, and how communities work.',
-  },
-};
+const SUBJECT_HEADERS = SUBJECT_META;
 
 function MasteryControl({
   skill,
@@ -472,7 +453,7 @@ export default function Skills() {
             </div>
 
             <div className="mt-5 flex flex-wrap gap-2">
-              {(['All', ...SUBJECTS] as const).map((subject) => {
+              {(['All', ...subjectsForGrade(gradeFilter === 'Kindergarten' ? 0 : Number(String(gradeFilter).replace('Grade ', '')) || 0)] as const).map((subject) => {
                 const subjectTotal =
                   subject === 'All' ? totalSkills : skills.filter((s) => s.subject === subject).length;
                 return (

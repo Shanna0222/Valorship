@@ -5,15 +5,10 @@ import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import { Avatar, CoinToast, EmptyState, IconGradebook, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
-import { SUBJECTS, letterGrade, percentage, type GradebookEntry, type Subject } from '../lib/types';
+import { SUBJECTS, SUBJECT_META, letterGrade, percentage, type GradebookEntry, type Subject } from '../lib/types';
 import { gradeSourceTag } from '../lib/gradebook';
 
-const SUBJECT_STYLES: Record<Subject, { pill: string; bar: string; dot: string }> = {
-  Math: { pill: 'bg-indigo-50 text-indigo-700 ring-indigo-200', bar: 'from-indigo-500 to-royal-600', dot: 'bg-indigo-500' },
-  'Reading / Language Arts': { pill: 'bg-rose-50 text-rose-700 ring-rose-200', bar: 'from-rose-400 to-rose-600', dot: 'bg-rose-500' },
-  Science: { pill: 'bg-teal-50 text-teal-700 ring-teal-200', bar: 'from-teal-400 to-teal-600', dot: 'bg-teal-500' },
-  'Social Studies': { pill: 'bg-amber-50 text-amber-700 ring-amber-200', bar: 'from-amber-400 to-gold-600', dot: 'bg-amber-500' },
-};
+const SUBJECT_STYLES = SUBJECT_META;
 
 function gradeBadge(pct: number): string {
   if (pct >= 90) return 'bg-emerald-500 text-white';
@@ -96,7 +91,7 @@ export default function Gradebook() {
           average: cur ? Math.round((cur.total / cur.count) * 10) / 10 : null,
           count: cur?.count ?? 0,
         };
-      }),
+      }).filter((s) => s.count > 0),
     };
   }, [visible]);
 

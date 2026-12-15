@@ -17,14 +17,11 @@ import {
   ValorCoin,
 } from '../components/ui';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
-import { SUBJECTS, percentage, type GradebookEntry, type Skill, type StudentSkill, type Subject } from '../lib/types';
+import { SUBJECTS, SUBJECT_META, subjectsForGrade, percentage, type GradebookEntry, type Skill, type StudentSkill, type Subject } from '../lib/types';
 
-const SUBJECT_EMOJI: Record<Subject, string> = {
-  Math: '🔢',
-  'Reading / Language Arts': '📖',
-  Science: '🔬',
-  'Social Studies': '🗺️',
-};
+const SUBJECT_EMOJI: Record<Subject, string> = Object.fromEntries(
+  SUBJECTS.map((s) => [s, SUBJECT_META[s].emoji]),
+) as Record<Subject, string>;
 
 /**
  * Student Portal home — kid-friendly, read-only progress, big tap targets.
@@ -71,7 +68,8 @@ export default function StudentHome() {
   const todaysLessons = useMemo(() => {
     if (!student || skills.length === 0) return [];
     const gradeBand = normalizeGrade(student.grade_level);
-    return SUBJECTS.map((subject) => ({
+    const gradeNum = gradeBand === 'Kindergarten' ? 0 : Number(gradeBand.replace('Grade ', ''));
+    return subjectsForGrade(gradeNum).map((subject) => ({
       subject,
       next: recommendQueue(skills, studentSkills, subject, gradeBand, 1)[0],
     })).filter((entry) => entry.next);
