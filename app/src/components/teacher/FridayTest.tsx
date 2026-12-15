@@ -463,6 +463,25 @@ export default function FridayTest({
     return { count: undefined as number | undefined, hint: undefined as string | undefined };
   }, [current]);
 
+  // Floating Ask-the-Teacher context: current test question while testing
+  // (wording/definitions only — panel enforces test mode), otherwise the
+  // first skill in this week's learning for general questions.
+  const askSkill =
+    phase === 'test' && current
+      ? (skillById.get(current.skillId) ?? null)
+      : (testSkills[0]?.skill ?? null);
+  const askContext = {
+    parentId: userId,
+    studentId: student.id,
+    studentName: student.first_name,
+    skill: askSkill,
+    lesson: askSkill ? generateLesson(askSkill, student.first_name) : null,
+    question: phase === 'test' ? (current ?? null) : null,
+    mode: 'friday-test' as const,
+    attempts: phase === 'test' && submitted ? 1 : 0,
+    completed: phase === 'results',
+  };
+
   return (
     <section
       className={`card animate-fade-up overflow-hidden ${isFriday ? 'ring-4 ring-gold-400' : ''}`}
@@ -831,6 +850,9 @@ export default function FridayTest({
           </div>
         )}
       </div>
+
+      {/* Always-visible Ask the Teacher for this tab */}
+      <AskTeacher variant="floating" voiceURI={voiceURI} context={askContext} />
     </section>
   );
 }

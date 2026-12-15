@@ -20,20 +20,45 @@ import {
    Every interaction is logged for parent visibility.
 --------------------------------------------------------------------------- */
 
+const FLOATING_PULSE_KEY = 'valorship.askTeacherFloatingSeen.v1';
+
 export default function AskTeacher({
   context,
   voiceURI,
   className = '',
+  variant = 'inline',
 }: {
   context: AskContext;
   voiceURI: string | null;
   className?: string;
+  /** 'floating' = always-visible sticky button, bottom-right of the screen. */
+  variant?: 'inline' | 'floating';
 }) {
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<HelpAnswer | null>(null);
   const [hintLevel, setHintLevel] = useState(0);
   const [ownQuestion, setOwnQuestion] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  // Gentle attention pulse the first time the floating button appears in a
+  // browser session, so a student notices it without it nagging every page.
+  const [pulse, setPulse] = useState(() => {
+    if (variant !== 'floating') return false;
+    try {
+      return window.sessionStorage.getItem(FLOATING_PULSE_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    if (!pulse) return;
+    try {
+      window.sessionStorage.setItem(FLOATING_PULSE_KEY, '1');
+    } catch {
+      /* storage blocked — pulse simply won't be remembered */
+    }
+    const t = window.setTimeout(() => setPulse(false), 2000);
+    return () => window.clearTimeout(t);
+  }, [pulse]);
   const closeRef = useRef<HTMLButtonElement>(null);
   const speechSupported = isSpeechSupported();
   const isTest = context.mode === 'friday-test';
@@ -112,7 +137,12 @@ export default function AskTeacher({
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className={`inline-flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-gradient-to-br from-gold-300 to-gold-500 px-7 py-3.5 text-lg font-bold text-navy-950 shadow-gold transition hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-gold-300 ${className}`}
+        aria-label="Ask the Teacher a question"
+        className={
+          variant === 'floating'
+            ? `no-print fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 inline-flex min-h-[64px] items-center justify-center gap-2 rounded-full border-2 border-white/80 bg-gradient-to-br from-gold-300 to-gold-500 px-6 py-3.5 text-lg font-extrabold text-navy-950 shadow-lift ring-4 ring-navy-950/10 transition hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-gold-300 sm:bottom-6 sm:right-6 sm:px-7 ${pulse ? 'animate-ask-pulse' : ''} ${className}`
+            : `inline-flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-gradient-to-br from-gold-300 to-gold-500 px-7 py-3.5 text-lg font-bold text-navy-950 shadow-gold transition hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-gold-300 ${className}`
+        }
       >
         <span aria-hidden="true" className="text-2xl leading-none">🙋</span>
         Ask the Teacher
