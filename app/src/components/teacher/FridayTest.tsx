@@ -5,6 +5,7 @@ import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
 import { awardCoins } from '../../lib/rewards';
 import { postGrades } from '../../lib/gradebook';
+import { usePortal } from '../../context/PortalContext';
 import { speak, stopSpeaking } from '../../lib/speech';
 import {
   SUBJECTS,
@@ -89,6 +90,7 @@ export default function FridayTest({
   const [showBoard, setShowBoard] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  const { isStudentPortal } = usePortal();
   const [gradesPosted, setGradesPosted] = useState<string | null>(null);
   const finishedRef = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
@@ -734,7 +736,7 @@ export default function FridayTest({
             {gradesPosted && (
               <div className="alert-success mt-7">
                 <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
-                <span>{gradesPosted}. Grades post automatically — you decide mastery.</span>
+                <span>{gradesPosted}. {isStudentPortal ? 'Ask your parent to mark mastery when you are ready.' : 'Grades post automatically — you decide mastery.'}</span>
               </div>
             )}
             <div className="mt-7 flex flex-wrap gap-3">
@@ -747,9 +749,9 @@ export default function FridayTest({
               </button>
             </div>
             <p className="mt-3 text-sm text-navy-500">
-              Grades post automatically. You decide mastery — mark skills Mastered or Practicing
-              from the lesson results or Skill Mastery. Evidence has been saved to practice
-              history.
+              {isStudentPortal
+                ? 'Your grades posted by themselves. Ask your parent to mark skills Mastered when you are ready.'
+                : 'Grades post automatically. You decide mastery — mark skills Mastered or Practicing from the lesson results or Skill Mastery. Evidence has been saved to practice history.'}
             </p>
           </div>
         )}

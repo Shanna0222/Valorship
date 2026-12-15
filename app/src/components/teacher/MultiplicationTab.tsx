@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { awardCoins } from '../../lib/rewards';
 import { postGrades } from '../../lib/gradebook';
+import { usePortal } from '../../context/PortalContext';
 import { IconArrowRight, IconCheck, IconSparkle, IconSpeaker, IconStop, ValorCoin } from '../ui';
 import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import DrawingBoard from './DrawingBoard';
@@ -59,6 +60,7 @@ export default function MultiplicationTab({
   voiceURI: string | null;
   onCoinsAwarded: (amount: number, message: string) => void;
 }) {
+  const { isStudentPortal } = usePortal();
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 6, col: 7 });
   const [tableChoice, setTableChoice] = useState<number | 'mixed'>('mixed');
   const [showBoard, setShowBoard] = useState(false);
@@ -606,7 +608,7 @@ export default function MultiplicationTab({
             </div>
             {gradePosted && (
               <p className="mt-4 font-semibold text-emerald-700">
-                ✓ {gradePosted}. Grades post automatically — you decide mastery.
+                ✓ {gradePosted}. {isStudentPortal ? 'Ask your parent to mark mastery when you are ready.' : 'Grades post automatically — you decide mastery.'}
               </p>
             )}
             <button type="button" onClick={startPractice} className="btn-primary mt-6 px-7 py-3.5 text-base">
