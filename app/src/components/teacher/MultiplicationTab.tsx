@@ -6,6 +6,9 @@ import { usePortal } from '../../context/PortalContext';
 import { IconArrowRight, IconCheck, IconSparkle, IconSpeaker, IconStop, ValorCoin } from '../ui';
 import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import DrawingBoard from './DrawingBoard';
+import AskTeacher from './AskTeacher';
+import { generateLesson } from '../../lib/lessons';
+import type { PracticeQuestion } from '../../lib/practice';
 import type { Skill } from '../../lib/types';
 
 /* ---------------------------------------------------------------------------
@@ -504,24 +507,48 @@ export default function MultiplicationTab({
               />
             </div>
 
-            {speechSupported && (
-              <button
-                type="button"
-                onClick={speaking === 'question' ? stopVoice : speakQuestion}
-                className="btn-ghost mt-5 min-h-[52px] px-6 py-3 text-base"
-                aria-label="Hear this multiplication question read aloud"
-              >
-                {speaking === 'question' ? (
-                  <>
-                    <IconStop className="h-5 w-5" /> Stop voice
-                  </>
-                ) : (
-                  <>
-                    <IconSpeaker className="h-6 w-6" /> Hear the question
-                  </>
-                )}
-              </button>
-            )}
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <AskTeacher
+                voiceURI={voiceURI}
+                context={{
+                  parentId: userId,
+                  studentId,
+                  studentName,
+                  skill: evidenceSkill,
+                  lesson: evidenceSkill ? generateLesson(evidenceSkill, studentName) : null,
+                  question: {
+                    id: `mult-${current.a}x${current.b}`,
+                    prompt: `What is ${current.a} × ${current.b}?`,
+                    kind: 'number',
+                    answer: String(current.a * current.b),
+                    numericAnswer: current.a * current.b,
+                    hint: `Skip-count by ${current.b}, ${current.a} times — or draw ${current.a} groups of ${current.b}.`,
+                    explanation: `${current.a} × ${current.b} means ${current.a} groups of ${current.b}.`,
+                  } satisfies PracticeQuestion,
+                  mode: 'multiplication',
+                  attempts,
+                  completed: questionCompleted,
+                }}
+              />
+              {speechSupported && (
+                <button
+                  type="button"
+                  onClick={speaking === 'question' ? stopVoice : speakQuestion}
+                  className="btn-ghost min-h-[52px] px-6 py-3 text-base"
+                  aria-label="Hear this multiplication question read aloud"
+                >
+                  {speaking === 'question' ? (
+                    <>
+                      <IconStop className="h-5 w-5" /> Stop voice
+                    </>
+                  ) : (
+                    <>
+                      <IconSpeaker className="h-6 w-6" /> Hear the question
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
 
             {feedback && (
               <div

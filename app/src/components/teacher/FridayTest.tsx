@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import DrawingBoard from './DrawingBoard';
+import AskTeacher from './AskTeacher';
+import { generateLesson } from '../../lib/lessons';
 import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
 import { awardCoins } from '../../lib/rewards';
@@ -592,7 +594,23 @@ export default function FridayTest({
               {current.prompt}
             </p>
 
-            <div className="mt-4 flex flex-wrap gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <AskTeacher
+                voiceURI={voiceURI}
+                context={{
+                  parentId: userId,
+                  studentId: student.id,
+                  studentName: student.first_name,
+                  skill: skillById.get(current.skillId) ?? null,
+                  lesson: skillById.get(current.skillId)
+                    ? generateLesson(skillById.get(current.skillId)!, student.first_name)
+                    : null,
+                  question: current,
+                  mode: 'friday-test',
+                  attempts: submitted ? 1 : 0,
+                  completed: false,
+                }}
+              />
               {speechSupported && (
                 <button
                   type="button"
@@ -708,8 +726,9 @@ export default function FridayTest({
               </button>
             )}
             <p className="mt-3 text-sm text-navy-500">
-              It’s a test, so no hints — do your best. We’ll review every missed question together
-              at the end.
+              It’s a test, so no hints toward answers — but 🙋 Ask the Teacher can always explain
+              what a question is asking or what a word means. We’ll review every missed question
+              together at the end.
             </p>
           </div>
         )}
