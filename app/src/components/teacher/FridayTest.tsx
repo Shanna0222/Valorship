@@ -5,6 +5,7 @@ import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
 import { awardCoins } from '../../lib/rewards';
 import { postGrades } from '../../lib/gradebook';
+import { createRecommendation } from '../../lib/recommendations';
 import { usePortal } from '../../context/PortalContext';
 import { speak, stopSpeaking } from '../../lib/speech';
 import {
@@ -92,6 +93,7 @@ export default function FridayTest({
   const [saveNote, setSaveNote] = useState<string | null>(null);
   const { isStudentPortal } = usePortal();
   const [gradesPosted, setGradesPosted] = useState<string | null>(null);
+  const [advancementNote, setAdvancementNote] = useState<string | null>(null);
   const finishedRef = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
 
@@ -232,6 +234,7 @@ export default function FridayTest({
     setSubmitted(false);
     setSaveNote(null);
     setGradesPosted(null);
+    setAdvancementNote(null);
     finishedRef.current = false;
     setPhase('test');
   }
@@ -351,6 +354,53 @@ export default function FridayTest({
     } else {
       setGradesPosted(
         `Posted to gradebook: ${breakdown.map((b) => `${b.subject} ${b.correct}/${b.total}`).join(' · ')}`,
+      );
+    }
+
+    // P4: a subject scored 90%+ sends an advancement recommendation for
+    // that subject's best skill on this test to the parent approval queue
+    // (deduped; graceful before schema-v2). Parent still decides mastery.
+    const masteredIds = new Set(
+      studentSkills.filter((ss) => ss.level === 'Mastered').map((ss) => ss.skill_id),
+    );
+    const sentSubjects: string[] = [];
+    for (const b of breakdown) {
+      const subjectPct = Math.round((b.correct / b.total) * 100);
+      if (subjectPct < 90) continue;
+      const perSkill = new Map<string, { total: number; correct: number }>();
+      graded
+        .filter((g) => g.question.subject === b.subject)
+        .forEach(({ question, correct }) => {
+          const entry = perSkill.get(question.skillId) ?? { total: 0, correct: 0 };
+          entry.total += 1;
+          if (correct) entry.correct += 1;
+          perSkill.set(question.skillId, entry);
+        });
+      const best = [...perSkill.entries()]
+        .filter(([skillId]) => !masteredIds.has(skillId) && skillById.has(skillId))
+        .sort(
+          (a, z) =>
+            z[1].correct / z[1].total - a[1].correct / a[1].total || z[1].total - a[1].total,
+        )[0];
+      if (!best) continue;
+      const bestSkill = skillById.get(best[0]);
+      if (!bestSkill) continue;
+      const rec = await createRecommendation({
+        parentId: userId,
+        studentId: student.id,
+        skillId: bestSkill.id,
+        subject: b.subject,
+        kind: 'advancement',
+        reason: `Friday Test (week of ${formatDate(monday)}): ${subjectPct}% in ${b.subject} (${b.correct}/${b.total}); strongest skill “${bestSkill.name}” (${best[1].correct}/${best[1].total}).`,
+        scorePct: subjectPct,
+      });
+      if (rec.created || !rec.unavailable) sentSubjects.push(b.subject);
+    }
+    if (sentSubjects.length > 0) {
+      setAdvancementNote(
+        isStudentPortal
+          ? `Sent to your parent’s approval queue for ${sentSubjects.join(', ')} — ask your parent to approve mastery.`
+          : `Sent to the parent approval queue for ${sentSubjects.join(', ')} — approve from the queue on the Dashboard when ready.`,
       );
     }
 
@@ -739,6 +789,12 @@ export default function FridayTest({
                 <span>{gradesPosted}. {isStudentPortal ? 'Ask your parent to mark mastery when you are ready.' : 'Grades post automatically — you decide mastery.'}</span>
               </div>
             )}
+            {advancementNote && (
+              <div className="alert-success mt-4">
+                <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
+                <span>{advancementNote}</span>
+              </div>
+            )}
             <div className="mt-7 flex flex-wrap gap-3">
               <button
                 type="button"
@@ -750,8 +806,8 @@ export default function FridayTest({
             </div>
             <p className="mt-3 text-sm text-navy-500">
               {isStudentPortal
-                ? 'Your grades posted by themselves. Ask your parent to mark skills Mastered when you are ready.'
-                : 'Grades post automatically. You decide mastery — mark skills Mastered or Practicing from the lesson results or Skill Mastery. Evidence has been saved to practice history.'}
+                ? 'Your grades posted by themselves. Ask your parent to approve mastery when you are ready.'
+                : 'Grades post automatically. You decide mastery — approve from the queue on the Dashboard, or mark skills Mastered or Practicing from the lesson results or Skill Mastery. Evidence has been saved to practice history.'}
             </p>
           </div>
         )}
