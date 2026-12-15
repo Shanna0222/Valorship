@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
+import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import {
   Avatar,
@@ -13,7 +14,6 @@ import {
   IconStudents,
   LoadingState,
 } from '../components/ui';
-import type { Student } from '../lib/types';
 import BreakBanner from '../components/BreakBanner';
 
 interface Stats {
@@ -32,8 +32,8 @@ function greeting(): string {
 
 export default function Dashboard() {
   const { user, configured } = useAuth();
+  const { students, selectedStudent, selectStudent } = useStudents();
   const [stats, setStats] = useState<Stats | null>(null);
-  const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,8 +44,7 @@ export default function Dashboard() {
     }
     let cancelled = false;
     async function load() {
-      const [studentsRes, attendanceRes, gradesRes, masteredRes] = await Promise.all([
-        supabase!.from('students').select('*').order('created_at'),
+      const [attendanceRes, gradesRes, masteredRes] = await Promise.all([
         supabase!.from('attendance_records').select('id', { count: 'exact', head: true }),
         supabase!.from('gradebook_entries').select('id', { count: 'exact', head: true }),
         supabase!
@@ -55,11 +54,10 @@ export default function Dashboard() {
       ]);
       if (cancelled) return;
       const firstError =
-        studentsRes.error ?? attendanceRes.error ?? gradesRes.error ?? masteredRes.error;
+        attendanceRes.error ?? gradesRes.error ?? masteredRes.error;
       if (firstError) setError(firstError.message);
-      setStudents((studentsRes.data as Student[]) ?? []);
       setStats({
-        students: studentsRes.data?.length ?? 0,
+        students: 0,
         attendanceDays: attendanceRes.count ?? 0,
         gradeEntries: gradesRes.count ?? 0,
         masteredSkills: masteredRes.count ?? 0,
@@ -77,7 +75,7 @@ export default function Dashboard() {
   const cards = [
     {
       label: 'Students',
-      value: stats?.students ?? 0,
+      value: students.length,
       to: '/students',
       hint: 'Profiles you manage',
       Icon: IconStudents,
@@ -227,6 +225,19 @@ export default function Dashboard() {
                     <span className="pill shrink-0 bg-gold-50 text-gold-700 ring-gold-200">
                       {s.grade_level ?? 'Grade not set'}
                     </span>
+                    {s.id === selectedStudent ? (
+                      <span className="pill shrink-0 bg-emerald-50 text-emerald-700 ring-emerald-200">
+                        ✓ Current student
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => selectStudent(s.id)}
+                        className="btn-navy btn-sm shrink-0"
+                      >
+                        Switch to {s.first_name}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

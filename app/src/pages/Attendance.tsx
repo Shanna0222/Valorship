@@ -29,7 +29,7 @@ function StatusPill({ status }: { status: AttendanceStatus }) {
 
 export default function Attendance() {
   const { user, configured } = useAuth();
-  const { students, loading: studentsLoading } = useStudents();
+  const { students, loading: studentsLoading, selectedStudent, selectStudent } = useStudents();
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,11 +66,14 @@ export default function Attendance() {
     fetchBreaks().then(({ breaks: loaded }) => setBreaks(loaded));
   }, [reload]);
 
+  // Follow the global student switcher; "All students" is a local override
+  // until the global selection changes again.
   useEffect(() => {
-    if (!form.student_id && students.length > 0) {
-      setForm((f) => ({ ...f, student_id: students[0].id }));
+    if (selectedStudent) {
+      setFilterStudent(selectedStudent);
+      setForm((f) => ({ ...f, student_id: selectedStudent }));
     }
-  }, [students, form.student_id]);
+  }, [selectedStudent]);
 
   const visible = useMemo(
     () => (filterStudent ? records.filter((r) => r.student_id === filterStudent) : records),
@@ -264,7 +267,7 @@ export default function Attendance() {
               </div>
               <select
                 value={filterStudent}
-                onChange={(e) => setFilterStudent(e.target.value)}
+                onChange={(e) => { setFilterStudent(e.target.value); if (e.target.value) selectStudent(e.target.value); }}
                 className="input mt-0 w-auto rounded-full py-2 text-sm font-semibold"
                 aria-label="Filter by student"
               >

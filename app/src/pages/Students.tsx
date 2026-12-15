@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
@@ -6,10 +7,31 @@ import SetupNotice from '../components/SetupNotice';
 import { Avatar, EmptyState, IconPlus, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import type { RewardWorld, Student } from '../lib/types';
 import BreakManager from '../components/BreakManager';
+import { usePortal } from '../context/PortalContext';
 
 export default function Students() {
   const { user, configured } = useAuth();
-  const { students, loading, error, reload } = useStudents();
+  const { students, loading, error, reload, selectedStudent, selectStudent } = useStudents();
+  const location = useLocation();
+  const firstNameRef = useRef<HTMLInputElement>(null);
+  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const { hasPin, setPin, clearPin } = usePortal();
+  const [pinInput, setPinInput] = useState('');
+  const [pinNote, setPinNote] = useState<string | null>(null);
+
+  function handleSetPin() {
+    const err = setPin(pinInput);
+    setPinNote(err ?? '✓ Parent PIN saved. It will be asked when leaving the Student Portal.');
+    if (!err) setPinInput('');
+  }
+
+  // Arriving from the switcher's "Add student" shortcut: focus the form.
+  useEffect(() => {
+    if ((location.state as { focusAddStudent?: boolean } | null)?.focusAddStudent) {
+      firstNameRef.current?.focus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [location.state]);
   const [editing, setEditing] = useState<Student | null>(null);
   const [form, setForm] = useState({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar' as RewardWorld });
   const [busy, setBusy] = useState(false);
@@ -49,16 +71,22 @@ export default function Students() {
       notes: form.notes.trim() || null,
       reward_world: form.reward_world,
     };
-    const { error: err } = editing
-      ? await supabase.from('students').update(payload).eq('id', editing.id)
-      : await supabase.from('students').insert(payload);
+    const wasEditing = Boolean(editing);
+    const { data, error: err } = editing
+      ? await supabase.from('students').update(payload).eq('id', editing.id).select('id').single()
+      : await supabase.from('students').insert(payload).select('id').single();
     setBusy(false);
     if (err) {
       setFormError(err.message);
       return;
     }
     resetForm();
-    reload();
+    await reload();
+    if (!wasEditing && data?.id) {
+      // Auto-switch to the new student so the parent lands on their pages.
+      selectStudent(data.id);
+      setJustAdded(payload.first_name);
+    }
   }
 
   async function handleDelete(s: Student) {
@@ -78,6 +106,12 @@ export default function Students() {
       />
 
       {(error || formError) && <div className="alert-error mt-6">{error ?? formError}</div>}
+      {justAdded && (
+        <div className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-sm font-semibold text-emerald-800" role="status">
+          ✓ {justAdded} added — switched to {justAdded} everywhere. Use the Student
+          switcher at the top of any page to change students.
+        </div>
+      )}
 
       <form
         onSubmit={handleSubmit}
@@ -100,7 +134,7 @@ export default function Students() {
           <div className="mt-6 grid gap-5 sm:grid-cols-2">
             <label className="label">
               First name
-              <input required value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} className="input" placeholder="e.g. Rhea" />
+              <input ref={firstNameRef} required value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} className="input" placeholder="e.g. Rhea" />
             </label>
             <label className="label">
               Last name
@@ -186,7 +220,7 @@ export default function Students() {
             {students.map((s, i) => (
               <li
                 key={s.id}
-                className="card card-hover animate-fade-up p-6"
+                className={`card card-hover animate-fade-up p-6 ${s.id === selectedStudent ? 'ring-2 ring-gold-400' : ''}`}
                 style={{ animationDelay: `${200 + i * 60}ms` }}
               >
                 <div className="flex items-start gap-4">
@@ -213,7 +247,16 @@ export default function Students() {
                     {s.notes}
                   </p>
                 )}
-                <div className="mt-5 flex gap-2.5">
+                <div className="mt-5 flex flex-wrap gap-2.5">
+                  {s.id === selectedStudent ? (
+                    <span className="pill bg-emerald-50 px-4 py-2 text-sm text-emerald-700 ring-emerald-200">
+                      ✓ Current student
+                    </span>
+                  ) : (
+                    <button onClick={() => selectStudent(s.id)} className="btn-primary btn-sm">
+                      Switch to {s.first_name}
+                    </button>
+                  )}
                   <button onClick={() => startEdit(s)} className="btn-navy btn-sm">
                     Edit profile
                   </button>
@@ -225,6 +268,45 @@ export default function Students() {
             ))}
           </ul>
         )}
+      </section>
+
+      {/* Parent PIN for exiting the Student Portal ---------------------- */}
+      <section className="card animate-fade-up mt-10 p-6 sm:p-8" style={{ animationDelay: '220ms' }}>
+        <h2 className="section-title">🔒 Parent PIN</h2>
+        <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-navy-600">
+          Optional 4-digit PIN asked when switching from the Student Portal back to the
+          Parent Portal, so your student stays in their portal during school time. It is
+          a kid-lock on this browser, not account security. {hasPin ? 'A PIN is currently set.' : 'No PIN is set — switching portals is free.'}
+        </p>
+        <div className="mt-5 flex flex-wrap items-end gap-3">
+          <label className="label">
+            {hasPin ? 'New 4-digit PIN' : '4-digit PIN'}
+            <input
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="[0-9]*"
+              maxLength={4}
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              className="input w-40 text-center font-display text-2xl font-bold tracking-[0.4em]"
+              placeholder="••••"
+              aria-label="4-digit parent PIN"
+            />
+          </label>
+          <button type="button" onClick={handleSetPin} disabled={pinInput.length !== 4} className="btn-primary">
+            {hasPin ? 'Change PIN' : 'Set PIN'}
+          </button>
+          {hasPin && (
+            <button
+              type="button"
+              onClick={() => { clearPin(); setPinNote('Parent PIN removed — switching portals is free.'); }}
+              className="btn-ghost"
+            >
+              Remove PIN
+            </button>
+          )}
+        </div>
+        {pinNote && <p className="mt-4 text-sm font-semibold text-navy-700" role="status">{pinNote}</p>}
       </section>
 
       {user && <BreakManager userId={user.id} students={students} />}

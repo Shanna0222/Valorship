@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
@@ -145,10 +145,9 @@ interface SubjectGroup {
 
 export default function Skills() {
   const { user, configured } = useAuth();
-  const { students, loading: studentsLoading } = useStudents();
+  const { students, loading: studentsLoading, selectedStudent, selectStudent } = useStudents();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [studentSkills, setStudentSkills] = useState<StudentSkill[]>([]);
-  const [selectedStudent, setSelectedStudent] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<Subject | 'All'>('All');
   const [gradeFilter, setGradeFilter] = useState<GradeBand | 'All'>('Kindergarten');
   const [search, setSearch] = useState('');
@@ -159,11 +158,13 @@ export default function Skills() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
 
-  // Pick the first student once loaded, and start on their grade band.
+  // Start on the selected student's grade band; follow global switches.
+  const prevStudentRef = useRef('');
   useEffect(() => {
-    if (!selectedStudent && students.length > 0) {
-      setSelectedStudent(students[0].id);
-      setGradeFilter(normalizeGrade(students[0].grade_level));
+    if (selectedStudent && prevStudentRef.current !== selectedStudent) {
+      prevStudentRef.current = selectedStudent;
+      const student = students.find((s) => s.id === selectedStudent);
+      if (student) setGradeFilter(normalizeGrade(student.grade_level));
     }
   }, [students, selectedStudent]);
 
@@ -366,7 +367,7 @@ export default function Skills() {
   }
 
   function handleStudentChange(studentId: string) {
-    setSelectedStudent(studentId);
+    selectStudent(studentId);
     const student = students.find((s) => s.id === studentId);
     setGradeFilter(normalizeGrade(student?.grade_level));
   }

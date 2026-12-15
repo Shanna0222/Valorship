@@ -25,7 +25,7 @@ function gradeBadge(pct: number): string {
 
 export default function Gradebook() {
   const { user, configured } = useAuth();
-  const { students, loading: studentsLoading } = useStudents();
+  const { students, loading: studentsLoading, selectedStudent, selectStudent } = useStudents();
   const [entries, setEntries] = useState<GradebookEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,11 +62,14 @@ export default function Gradebook() {
     reload();
   }, [reload]);
 
+  // Follow the global student switcher; "All students" is a local override
+  // until the global selection changes again.
   useEffect(() => {
-    if (!form.student_id && students.length > 0) {
-      setForm((f) => ({ ...f, student_id: students[0].id }));
+    if (selectedStudent) {
+      setFilterStudent(selectedStudent);
+      setForm((f) => ({ ...f, student_id: selectedStudent }));
     }
-  }, [students, form.student_id]);
+  }, [selectedStudent]);
 
   const visible = useMemo(
     () => (filterStudent ? entries.filter((e) => e.student_id === filterStudent) : entries),
@@ -304,7 +307,7 @@ export default function Gradebook() {
               </div>
               <select
                 value={filterStudent}
-                onChange={(e) => setFilterStudent(e.target.value)}
+                onChange={(e) => { setFilterStudent(e.target.value); if (e.target.value) selectStudent(e.target.value); }}
                 className="input mt-0 w-auto rounded-full py-2 text-sm font-semibold"
                 aria-label="Filter by student"
               >

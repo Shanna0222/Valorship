@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { usePortal } from '../context/PortalContext';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
@@ -158,19 +160,26 @@ function printWorksheet(
 
 export default function Teacher() {
   const { user, configured } = useAuth();
-  const { students, loading: studentsLoading, reload: reloadStudents } = useStudents();
+  const { isStudentPortal } = usePortal();
+  const [searchParams] = useSearchParams();
+  const { students, loading: studentsLoading, reload: reloadStudents, selectedStudent, selectStudent } = useStudents();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [studentSkills, setStudentSkills] = useState<StudentSkill[]>([]);
   const [sessions, setSessions] = useState<PracticeSession[]>([]);
   const [sessionsNote, setSessionsNote] = useState<string | null>(null);
-  const [selectedStudent, setSelectedStudent] = useState('');
-  const [subject, setSubject] = useState<Subject>('Math');
+  const [subject, setSubject] = useState<Subject>(() => {
+    const fromUrl = searchParams.get('subject');
+    return (SUBJECTS as string[]).includes(fromUrl ?? '') ? (fromUrl as Subject) : 'Math';
+  });
   const [pickedSkillId, setPickedSkillId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
-  const [tab, setTab] = useState<'teacher' | 'multiplication' | 'friday'>('teacher');
+  const [tab, setTab] = useState<'teacher' | 'multiplication' | 'friday'>(() => {
+    const fromUrl = searchParams.get('tab');
+    return fromUrl === 'multiplication' || fromUrl === 'friday' ? fromUrl : 'teacher';
+  });
   const [breaks, setBreaks] = useState<SchoolBreak[]>([]);
   const [fridayOverride, setFridayOverride] = useState(false);
   const [guidedState, setGuidedState] = useState<Record<number, 'hint' | 'answer'>>({});
@@ -217,9 +226,16 @@ export default function Teacher() {
   // Never keep talking after leaving the page.
   useEffect(() => () => stopSpeaking(), []);
 
+  // Global student switch (top bar / Students page) resets the lesson.
+  const prevStudentRef = useRef(selectedStudent);
   useEffect(() => {
-    if (!selectedStudent && students.length > 0) setSelectedStudent(students[0].id);
-  }, [students, selectedStudent]);
+    if (prevStudentRef.current && prevStudentRef.current !== selectedStudent) {
+      setPickedSkillId(null);
+      setSearch('');
+      stopSpeaking();
+    }
+    prevStudentRef.current = selectedStudent;
+  }, [selectedStudent]);
 
   // Skill catalog, fetched once.
   useEffect(() => {
@@ -344,7 +360,7 @@ export default function Teacher() {
   }
 
   function handleStudentChange(studentId: string) {
-    setSelectedStudent(studentId);
+    selectStudent(studentId);
     setPickedSkillId(null);
     setSearch('');
     resetToLesson();
@@ -712,7 +728,11 @@ export default function Teacher() {
       <PageHeader
         eyebrow="AI Teacher + workbook"
         title="AI Teacher"
-        subtitle="Your teacher picks the next skill, teaches a short lesson, then your student practices in their workbook and types in their answers. Grades post to the gradebook automatically — you decide mastery."
+        subtitle={
+          isStudentPortal
+            ? 'Your teacher teaches the lesson first, then you practice what you learned. Earn Valor Coins for first-try answers!'
+            : 'Your teacher picks the next skill, teaches a short lesson, then your student practices in their workbook and types in their answers. Grades post to the gradebook automatically — you decide mastery.'
+        }
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
@@ -791,6 +811,7 @@ export default function Teacher() {
           {/* Student + subject controls ------------------------------------ */}
           <div className="card animate-fade-up mt-8 p-5 sm:p-6" style={{ animationDelay: '80ms' }}>
             <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+              {!isStudentPortal && (
               <label className="label">
                 Student
                 <select
@@ -805,6 +826,7 @@ export default function Teacher() {
                   ))}
                 </select>
               </label>
+              )}
               <div className={tab !== 'teacher' ? 'hidden' : ''}>
                 <span className="label">Subject</span>
                 <div className="mt-1.5 flex flex-wrap gap-2">
@@ -1158,7 +1180,8 @@ export default function Teacher() {
                           </p>
                         </div>
 
-                        {/* Parent tip */}
+                        {/* Parent tip (parent portal only) */}
+                        {!isStudentPortal && (
                         <details className="mt-4 rounded-3xl border border-navy-100 bg-cream-50 px-5 py-4">
                           <summary className="cursor-pointer font-display text-lg font-semibold text-navy-900">
                             Parent tip — hands-on idea
@@ -1167,6 +1190,7 @@ export default function Teacher() {
                             {lesson.parentTip}
                           </p>
                         </details>
+                        )}
                       </>
                     )}
 
@@ -1476,7 +1500,7 @@ export default function Teacher() {
                       <div className="alert-success mt-4">
                         <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
                         <span>
-                          {gradePosted}. Grades post automatically — you decide mastery.
+                          {gradePosted}. {isStudentPortal ? 'Ask your parent to mark mastery when you are ready.' : 'Grades post automatically — you decide mastery.'}
                         </span>
                       </div>
                     )}
@@ -1490,6 +1514,16 @@ export default function Teacher() {
                           {COIN_AWARDS.mastery} Valor Coins. The next skill in the path is
                           ready in the Up next list.
                         </span>
+                      </div>
+                    ) : isStudentPortal && activeLevel !== 'Mastered' ? (
+                      <div className="mt-5 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
+                        <p className="font-display text-lg font-semibold text-navy-900">
+                          {scorePct >= 80 ? '⭐ Great work!' : 'Keep practicing — you are getting there!'}
+                        </p>
+                        <p className="mt-1 text-[15px] leading-relaxed text-navy-700">
+                          Ask your parent to mark mastery for “{activeSkill.name}” when
+                          they have seen you do it on your own.
+                        </p>
                       </div>
                     ) : scorePct >= 80 && activeLevel !== 'Mastered' ? (
                       <div className="mt-5 rounded-3xl border border-emerald-200 bg-emerald-50 px-5 py-4">
@@ -1555,7 +1589,8 @@ export default function Teacher() {
                 </section>
               )}
 
-              {/* Evidence log ---------------------------------------------- */}
+              {/* Evidence log (parent portal only) ------------------------- */}
+              {!isStudentPortal && (
               <section className="card animate-fade-up mt-6 px-6 py-6 sm:px-8" style={{ animationDelay: '200ms' }}>
                 <h3 className="section-title">Recent workbook practice</h3>
                 <p className="mt-1 text-sm text-navy-500">
@@ -1606,6 +1641,7 @@ export default function Teacher() {
                   </ul>
                 )}
               </section>
+              )}
             </div>
 
             {/* Side column: up next + search -------------------------------- */}
@@ -1678,7 +1714,7 @@ export default function Teacher() {
                   </ol>
                 )}
                 <p className="mt-4 text-[13px] leading-relaxed text-navy-500">
-                  The teacher recommends; you decide. Tap any skill to teach it instead.
+                  {isStudentPortal ? 'Tap a skill to learn it next.' : 'The teacher recommends; you decide. Tap any skill to teach it instead.'}
                 </p>
               </section>
 

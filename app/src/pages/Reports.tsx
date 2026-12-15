@@ -70,8 +70,7 @@ function gradeBadge(pct: number): string {
 
 export default function Reports() {
   const { user, configured } = useAuth();
-  const { students, loading: studentsLoading } = useStudents();
-  const [selectedStudent, setSelectedStudent] = useState('');
+  const { students, loading: studentsLoading , selectedStudent, selectStudent } = useStudents();
   const [period, setPeriod] = useState<Period>('nine-weeks');
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [grades, setGrades] = useState<GradebookEntry[]>([]);
@@ -79,9 +78,6 @@ export default function Reports() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!selectedStudent && students.length > 0) setSelectedStudent(students[0].id);
-  }, [students, selectedStudent]);
 
   const reload = useCallback(async () => {
     if (!supabase || !user) {
@@ -186,7 +182,7 @@ export default function Reports() {
                 Student
                 <select
                   value={selectedStudent}
-                  onChange={(e) => setSelectedStudent(e.target.value)}
+                  onChange={(e) => selectStudent(e.target.value)}
                   className="input w-auto min-w-[200px] rounded-full font-semibold"
                 >
                   {students.map((s) => (

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
+import { usePortal } from '../context/PortalContext';
 import { COIN_AWARDS, spendCoins } from '../lib/rewards';
 import SetupNotice from '../components/SetupNotice';
 import AvatarScene, { type EquippedMap } from '../components/rewards/AvatarScene';
@@ -69,8 +70,8 @@ function CategoryGlyph({ category, className = 'h-7 w-7' }: { category: string; 
 
 export default function Rewards() {
   const { user, configured } = useAuth();
-  const { students, loading: studentsLoading, reload: reloadStudents } = useStudents();
-  const [selectedStudent, setSelectedStudent] = useState('');
+  const { isStudentPortal } = usePortal();
+  const { students, loading: studentsLoading, reload: reloadStudents, selectedStudent, selectStudent } = useStudents();
   const [items, setItems] = useState<RewardItem[]>([]);
   const [unlocks, setUnlocks] = useState<StudentUnlock[]>([]);
   const [loadout, setLoadout] = useState<StudentLoadout>({});
@@ -89,9 +90,6 @@ export default function Rewards() {
   const world: RewardWorld = student?.reward_world ?? 'avatar';
   const coins = student?.coins ?? 0;
 
-  useEffect(() => {
-    if (!selectedStudent && students.length > 0) setSelectedStudent(students[0].id);
-  }, [students, selectedStudent]);
 
   // Catalog once.
   useEffect(() => {
@@ -301,11 +299,12 @@ export default function Rewards() {
           {/* Student + coins + world toggle ------------------------------- */}
           <div className="card animate-fade-up mt-8 p-5 sm:p-6" style={{ animationDelay: '60ms' }}>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+              {!isStudentPortal && (
               <label className="label">
                 Student
                 <select
                   value={selectedStudent}
-                  onChange={(e) => setSelectedStudent(e.target.value)}
+                  onChange={(e) => selectStudent(e.target.value)}
                   className="input w-auto min-w-[200px] rounded-full font-semibold"
                 >
                   {students.map((s) => (
@@ -315,6 +314,7 @@ export default function Rewards() {
                   ))}
                 </select>
               </label>
+              )}
 
               <div className="flex items-center gap-3">
                 <span className="coin-shine relative inline-flex overflow-hidden rounded-full">
