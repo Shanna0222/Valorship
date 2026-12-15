@@ -536,7 +536,8 @@ export default function AvatarScene({
         <Sparkle x={128} y={452} s={0.6} delay="0.2s" />
         <Sparkle x={318} y={448} s={0.6} delay="1.3s" />
 
-        {/* character */}
+        {/* character — scaled slightly down so she sits naturally in the room */}
+        <g transform="translate(220 504) scale(0.9) translate(-220 -504)">
         <g className="dance-part" style={{ animation: bodyAnim, transformOrigin: '50% 94%' }}>
           <g className={dancing ? 'animate-hair-bounce' : undefined}>
             <HairBack variant={hairVariant} p={hairP} s={hairS} />
@@ -637,6 +638,7 @@ export default function AvatarScene({
             <Jewelry variant={jewelry.variant ?? 'studs'} p={jewelry.primary ?? '#f4ead8'} s={jewelry.secondary ?? '#d9c9a8'} a={jewelry.accent} />
           )}
           <Shoes variant={shoes?.variant ?? 'sneakers'} p={shoes?.primary ?? '#f26ba7'} s={shoes?.secondary ?? '#ffffff'} a={shoes?.accent} />
+        </g>
         </g>
       </svg>
 
