@@ -1,5 +1,9 @@
+import { useState, type FormEvent } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import StudentSwitcher from './StudentSwitcher';
+import { usePortal } from '../context/PortalContext';
+import { useStudentContext } from '../context/StudentContext';
 import {
   IconCalendar,
   IconGradebook,
@@ -14,7 +18,7 @@ import {
   Wordmark,
 } from './ui';
 
-const NAV = [
+const PARENT_NAV = [
   { to: '/', label: 'Dashboard', end: true, Icon: IconHome },
   { to: '/students', label: 'Students', end: false, Icon: IconStudents },
   { to: '/attendance', label: 'Attendance', end: false, Icon: IconCalendar },
@@ -25,9 +29,51 @@ const NAV = [
   { to: '/rewards', label: 'Reward Worlds', end: false, Icon: IconRewards },
 ];
 
+const STUDENT_NAV = [
+  { to: '/student', label: 'My Home', end: true, Icon: IconHome },
+  { to: '/teacher', label: 'My Lessons', end: false, Icon: IconTeacher },
+  { to: '/rewards', label: 'Reward World', end: false, Icon: IconRewards },
+];
+
 export default function Layout() {
   const { user, signOut } = useAuth();
+  const { isStudentPortal, setPortal, hasPin, verifyPin } = usePortal();
+  const { selectedStudent } = useStudentContext();
   const navigate = useNavigate();
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pin, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  const NAV = isStudentPortal ? STUDENT_NAV : PARENT_NAV;
+
+  function goStudentPortal() {
+    setPortal('student');
+    navigate('/student');
+  }
+
+  function requestParentPortal() {
+    if (hasPin) {
+      setPinInput('');
+      setPinError(null);
+      setPinOpen(true);
+    } else {
+      setPortal('parent');
+      navigate('/');
+    }
+  }
+
+  function submitPin(e: FormEvent) {
+    e.preventDefault();
+    if (verifyPin(pin)) {
+      setPinOpen(false);
+      setPinInput('');
+      setPortal('parent');
+      navigate('/');
+    } else {
+      setPinError('That PIN is not right. Ask a parent for help.');
+      setPinInput('');
+    }
+  }
 
   async function handleSignOut() {
     await signOut();
@@ -92,12 +138,13 @@ export default function Layout() {
             <div className="flex items-center gap-2 text-gold-300">
               <IconHeart className="h-4 w-4" />
               <span className="text-[10px] font-bold uppercase tracking-[0.24em]">
-                Parent-led, always
+                {isStudentPortal ? 'Student Portal' : 'Parent-led, always'}
               </span>
             </div>
             <p className="mt-2.5 text-[13px] leading-relaxed text-navy-100">
-              Parents always approve advancement. Valorship assists — it never replaces
-              parental judgment.
+              {isStudentPortal
+                ? 'Your lessons, your coins, your world. A parent marks skills Mastered when you are ready.'
+                : 'Parents always approve advancement. Valorship assists — it never replaces parental judgment.'}
             </p>
           </div>
         </div>
@@ -109,14 +156,24 @@ export default function Layout() {
           <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:px-8">
             <span className="hidden items-center gap-2 text-sm text-navy-500 sm:flex">
               <span className="h-1.5 w-1.5 rounded-full bg-gold-500" />
-              {user ? 'Your family command center' : 'Welcome to Valorship'}
+              {!user ? 'Welcome to Valorship' : isStudentPortal ? `Student Portal${selectedStudent ? ` — ${selectedStudent.first_name}` : ''}` : 'Parent Portal — your family command center'}
             </span>
             <span className="text-sm font-semibold text-navy-700 sm:hidden">
-              {user ? 'Welcome back' : 'Welcome to Valorship'}
+              {!user ? 'Welcome to Valorship' : isStudentPortal ? 'Student Portal' : 'Parent Portal'}
             </span>
             {user && (
-              <div className="flex items-center gap-3">
-                <span className="hidden items-center gap-2.5 md:flex">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                {!isStudentPortal && <StudentSwitcher />}
+                {isStudentPortal ? (
+                  <button type="button" onClick={requestParentPortal} className="btn-navy btn-sm shrink-0">
+                    🔒 Parent Portal
+                  </button>
+                ) : (
+                  <button type="button" onClick={goStudentPortal} className="btn-primary btn-sm shrink-0">
+                    🎒 Student Portal
+                  </button>
+                )}
+                <span className="hidden items-center gap-2.5 xl:flex">
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-royal-600 to-navy-900 font-display text-sm font-bold text-gold-200 ring-2 ring-gold-200">
                     {initial}
                   </span>
@@ -124,9 +181,11 @@ export default function Layout() {
                     {user.email}
                   </span>
                 </span>
-                <button onClick={handleSignOut} className="btn-ghost btn-sm">
-                  Sign out
-                </button>
+                {!isStudentPortal && (
+                  <button onClick={handleSignOut} className="btn-ghost btn-sm">
+                    Sign out
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -143,6 +202,51 @@ export default function Layout() {
           </p>
         </footer>
       </div>
+
+      {/* Parent PIN gate (kid-lock) --------------------------------------- */}
+      {pinOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enter parent PIN"
+        >
+          <form onSubmit={submitPin} className="card w-full max-w-sm p-7 text-center">
+            <p className="text-4xl" aria-hidden="true">🔒</p>
+            <h2 className="mt-3 font-display text-2xl font-semibold text-navy-900">
+              Parent Portal
+            </h2>
+            <p className="mt-1.5 text-sm text-navy-500">
+              Enter the 4-digit parent PIN to switch portals.
+            </p>
+            <input
+              autoFocus
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="[0-9]*"
+              maxLength={4}
+              value={pin}
+              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              className="input mt-5 text-center font-display text-3xl font-bold tracking-[0.5em]"
+              aria-label="4-digit parent PIN"
+              placeholder="••••"
+            />
+            {pinError && <p className="alert-error mt-4 text-left">{pinError}</p>}
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setPinOpen(false)}
+                className="btn-ghost flex-1 py-3"
+              >
+                Stay here
+              </button>
+              <button type="submit" disabled={pin.length !== 4} className="btn-primary flex-1 py-3">
+                Unlock
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
