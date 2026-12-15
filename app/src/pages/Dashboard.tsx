@@ -18,6 +18,7 @@ import BreakBanner from '../components/BreakBanner';
 import ProgressOverview from '../components/ProgressOverview';
 import { RecommendationsQueue } from '../components/RecommendationsQueue';
 import { BadgeShelf } from '../components/BadgeShelf';
+import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
 import type { Skill } from '../lib/types';
 
 interface Stats {
@@ -208,6 +209,7 @@ export default function Dashboard() {
                 />
               </div>
               <BadgeShelf student={currentStudent} compact />
+              <RecentTeacherQuestions student={currentStudent} compact />
             </>
           )}
 

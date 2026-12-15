@@ -9,6 +9,8 @@ import DrawingBoard from '../components/teacher/DrawingBoard';
 import MultiplicationTab from '../components/teacher/MultiplicationTab';
 import LessonVisual from '../components/teacher/LessonVisual';
 import FridayTest from '../components/teacher/FridayTest';
+import AskTeacher from '../components/teacher/AskTeacher';
+import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
 import BreakBanner from '../components/BreakBanner';
 import { breakForStudent, fetchBreaks, formatResumeDate, type SchoolBreak } from '../lib/breaks';
 import {
@@ -1371,6 +1373,26 @@ export default function Teacher() {
                           <IconSparkle className="h-4 w-4 text-gold-300" />
                           Strategy: {lesson.strategyName}
                         </p>
+                        <div className="mt-5 flex flex-wrap items-center gap-4 rounded-3xl border-2 border-dashed border-gold-300 bg-gold-50/70 px-5 py-4">
+                          <p className="min-w-[200px] flex-1 text-[16px] font-semibold leading-relaxed text-navy-800">
+                            Confused about anything, {studentName}? Raise your hand — your teacher
+                            can explain it another way.
+                          </p>
+                          <AskTeacher
+                            voiceURI={voiceURI}
+                            context={{
+                              parentId: user?.id ?? '',
+                              studentId: selectedStudent ?? '',
+                              studentName,
+                              skill: activeSkill,
+                              lesson,
+                              question: null,
+                              mode: 'lesson',
+                              attempts: 0,
+                              completed: false,
+                            }}
+                          />
+                        </div>
 
                         {/* Vocabulary */}
                         <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
@@ -1581,6 +1603,20 @@ export default function Teacher() {
                             Listen to your teacher
                           </button>
                         ))}
+                      <AskTeacher
+                        voiceURI={voiceURI}
+                        context={{
+                          parentId: user?.id ?? '',
+                          studentId: selectedStudent ?? '',
+                          studentName,
+                          skill: activeSkill,
+                          lesson,
+                          question: null,
+                          mode: 'lesson',
+                          attempts: 0,
+                          completed: false,
+                        }}
+                      />
                       <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base">
                         <IconBook className="h-5 w-5" />
                         Start workbook practice
@@ -1652,24 +1688,44 @@ export default function Teacher() {
                   <p className="mt-6 whitespace-pre-wrap font-display text-2xl font-semibold leading-snug text-navy-900 sm:text-[1.7rem]">
                     {currentQuestion.prompt}
                   </p>
-                  {speechSupported && (
-                    <button
-                      type="button"
-                      onClick={speaking === 'question' ? stopTeacherVoice : speakQuestion}
-                      className="btn-ghost mt-4 min-h-[52px] px-6 py-3 text-base"
-                      aria-label="Hear this question read aloud"
-                    >
-                      {speaking === 'question' ? (
-                        <>
-                          <IconStop className="h-5 w-5" /> Stop voice
-                        </>
-                      ) : (
-                        <>
-                          <IconSpeaker className="h-6 w-6" /> Hear the question
-                        </>
-                      )}
-                    </button>
-                  )}
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <AskTeacher
+                      voiceURI={voiceURI}
+                      context={{
+                        parentId: user?.id ?? '',
+                        studentId: selectedStudent ?? '',
+                        studentName,
+                        skill: activeSkill,
+                        lesson,
+                        question: currentQuestion,
+                        mode: 'practice',
+                        attempts,
+                        completed: questionCompleted,
+                      }}
+                    />
+                    {speechSupported && (
+                      <button
+                        type="button"
+                        onClick={speaking === 'question' ? stopTeacherVoice : speakQuestion}
+                        className="btn-ghost min-h-[52px] px-6 py-3 text-base"
+                        aria-label="Hear this question read aloud"
+                      >
+                        {speaking === 'question' ? (
+                          <>
+                            <IconStop className="h-5 w-5" /> Stop voice
+                          </>
+                        ) : (
+                          <>
+                            <IconSpeaker className="h-6 w-6" /> Hear the question
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-2.5 text-sm font-medium text-navy-500">
+                    Stuck or confused? Tap 🙋 Ask the Teacher — explanations, examples, and hints
+                    are always allowed in practice.
+                  </p>
 
                   {currentQuestion.kind === 'choice' ? (
                     <>
@@ -2007,6 +2063,11 @@ export default function Teacher() {
                   </ul>
                 )}
               </section>
+              )}
+
+              {/* Ask-the-Teacher log (parent portal only) ----------------- */}
+              {!isStudentPortal && student && (
+                <RecentTeacherQuestions student={student} />
               )}
             </div>
 
