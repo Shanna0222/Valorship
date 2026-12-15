@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import Layout from './components/Layout';
 import { LoadingState } from './components/ui';
 import { useAuth } from './context/AuthContext';
+import { StudentProvider } from './context/StudentContext';
+import { PortalProvider, usePortal } from './context/PortalContext';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Students from './pages/Students';
@@ -12,6 +14,7 @@ import Skills from './pages/Skills';
 import Reports from './pages/Reports';
 import Rewards from './pages/Rewards';
 import Teacher from './pages/Teacher';
+import StudentHome from './pages/StudentHome';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, configured } = useAuth();
@@ -28,6 +31,13 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Parent-only pages bounce to the Student Portal home in student mode. */
+function ParentOnly({ children }: { children: ReactNode }) {
+  const { isStudentPortal } = usePortal();
+  if (isStudentPortal) return <Navigate to="/student" replace />;
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -35,16 +45,21 @@ export default function App() {
       <Route
         element={
           <RequireAuth>
-            <Layout />
+            <PortalProvider>
+              <StudentProvider>
+                <Layout />
+              </StudentProvider>
+            </PortalProvider>
           </RequireAuth>
         }
       >
-        <Route index element={<Dashboard />} />
-        <Route path="students" element={<Students />} />
-        <Route path="attendance" element={<Attendance />} />
-        <Route path="gradebook" element={<Gradebook />} />
-        <Route path="skills" element={<Skills />} />
-        <Route path="reports" element={<Reports />} />
+        <Route index element={<ParentOnly><Dashboard /></ParentOnly>} />
+        <Route path="student" element={<StudentHome />} />
+        <Route path="students" element={<ParentOnly><Students /></ParentOnly>} />
+        <Route path="attendance" element={<ParentOnly><Attendance /></ParentOnly>} />
+        <Route path="gradebook" element={<ParentOnly><Gradebook /></ParentOnly>} />
+        <Route path="skills" element={<ParentOnly><Skills /></ParentOnly>} />
+        <Route path="reports" element={<ParentOnly><Reports /></ParentOnly>} />
         <Route path="teacher" element={<Teacher />} />
         <Route path="rewards" element={<Rewards />} />
       </Route>
