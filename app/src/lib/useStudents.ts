@@ -1,32 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import { supabase } from './supabaseClient';
-import { useAuth } from '../context/AuthContext';
-import type { Student } from './types';
+import { useStudentContext } from '../context/StudentContext';
 
+/**
+ * Shared student list + selection. Backed by StudentProvider so every page
+ * (and the top-bar switcher) sees the same students and the same selected
+ * student. `selectedStudent` is the selected student's id.
+ */
 export function useStudents() {
-  const { user } = useAuth();
-  const [students, setStudents] = useState<Student[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const reload = useCallback(async () => {
-    if (!supabase || !user) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const { data, error: err } = await supabase
-      .from('students')
-      .select('*')
-      .order('created_at');
-    if (err) setError(err.message);
-    setStudents((data as Student[]) ?? []);
-    setLoading(false);
-  }, [user]);
-
-  useEffect(() => {
-    reload();
-  }, [reload]);
-
-  return { students, loading, error, reload };
+  const ctx = useStudentContext();
+  return {
+    students: ctx.students,
+    loading: ctx.loading,
+    error: ctx.error,
+    reload: ctx.reload,
+    selectedStudent: ctx.selectedStudentId,
+    selectStudent: ctx.selectStudent,
+    currentStudent: ctx.selectedStudent,
+  };
 }
