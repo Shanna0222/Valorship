@@ -267,7 +267,7 @@ export default function FridayTest({
     const choices = current.choices
       ? ` Your choices are: ${current.choices.map((ch, i) => `${String.fromCharCode(65 + i)}. ${ch}`).join('. ')}.`
       : '';
-    speak(`${current.passage ? `Read this first. ${current.passage} ` : ''}${current.prompt}${choices}`, {
+    speak(current.speakText ?? `${current.passage ? `Read this first. ${current.passage} ` : ''}${current.prompt}${choices}`, {
       voiceURI,
       onEnd: () => setSpeaking(false),
     });
