@@ -1,6 +1,7 @@
 import type { Skill } from './types';
 import { gradeNumber } from './teacher';
 import { getTaughtFacts, type LessonFact } from './lessons';
+import { courseSkillByCode } from './courseCatalog';
 
 /* ---------------------------------------------------------------------------
    Workbook practice generator.
@@ -30,6 +31,9 @@ export interface PracticeQuestion {
   tolerance?: number;
   unit?: string;
   placeholder?: string;
+  /** When set, "Hear the question" speaks this instead of the prompt
+      (spelling: hear the word, type the spelling). */
+  speakText?: string;
   hint: string;
   explanation: string;
 }
@@ -1188,6 +1192,90 @@ function taughtFactsSet(skill: Skill, count: number): PracticeQuestion[] {
   return questions;
 }
 
+
+/* ===========================================================================
+   SPELLING — weekly word list: hear the word, type the spelling, plus
+   pattern questions from the taught facts.
+=========================================================================== */
+
+function misspell(word: string): string {
+  const w = word.replace(/[^a-zA-Z]/g, '');
+  if (w.length < 3) return `${w}x`;
+  const i = 1 + Math.floor(Math.random() * (w.length - 2));
+  if (w[i] === w[i + 1]) return w.slice(0, i) + w.slice(i + 1);
+  return w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2);
+}
+
+function spellingSet(skill: Skill, count: number): PracticeQuestion[] {
+  const course = courseSkillByCode(skill.skill_code);
+  const words = course?.words ?? [];
+  const questions: PracticeQuestion[] = [];
+  if (words.length === 0) return taughtFactsSet(skill, count);
+  const facts = getTaughtFacts(skill);
+  // Hear-the-word typed spelling for every list word.
+  for (const word of words) {
+    questions.push({
+      ...textQ(
+        'Tap "Hear the question" to hear your spelling word, then type it.',
+        word,
+        `Pattern hint: ${facts[0]?.term ?? 'this week’s pattern'} — ${facts[0]?.definition ?? ''}. First letter: ${word.charAt(0)}.`,
+        `The word is spelled ${word.split('').join('-')} — ${word}.`,
+      ),
+      speakText: `Your spelling word is: ${word}. ${word}. Type the spelling of ${word}.`,
+      placeholder: 'Type the spelling',
+    });
+  }
+  // Choose the correct spelling (distractors are misspellings).
+  for (const word of words.slice(0, 2)) {
+    questions.push({
+      ...choiceQ(
+        `Which is the correct spelling of the word you hear? Tap "Hear the question" first.`,
+        word,
+        [misspell(word), misspell(word), `${word}e`],
+        `Think about the pattern: ${facts[0]?.term ?? ''}.`,
+        `Correct spelling: ${word}.`,
+      ),
+      speakText: `Which is the correct spelling of: ${word}?`,
+    });
+  }
+  // Top up with taught-fact pattern questions.
+  const factQs = taughtFactsSet(skill, count);
+  for (const fq of factQs) {
+    if (questions.length >= count) break;
+    if (!questions.some((q) => q.prompt === fq.prompt)) questions.push(fq);
+  }
+  return shuffle(questions).slice(0, count);
+}
+
+/* Typing drills: type the shown words/sentence exactly (timed-feel). */
+function typingSet(skill: Skill, count: number): PracticeQuestion[] {
+  const course = courseSkillByCode(skill.skill_code);
+  if (!course) return taughtFactsSet(skill, count);
+  const drills = [
+    'the quick brown fox jumps over the lazy dog',
+    'asdf jkl; asdf jkl; fj fj dk dk sl sl',
+    'pack my box with five dozen liquor jugs',
+    'we can type fast and well with practice',
+    'home row fingers rest and reach and return',
+    'accuracy first then speed will follow you',
+  ];
+  const questions: PracticeQuestion[] = drills.slice(0, 4).map((d) => ({
+    ...textQ(
+      `Typing drill — type this exactly, fingers on home row: "${d}"`,
+      d,
+      'Eyes on the screen, accuracy first. Accuracy beats speed.',
+      `Drill complete: "${d}"`,
+    ),
+    placeholder: 'Type the drill exactly',
+  }));
+  const factQs = taughtFactsSet(skill, count);
+  for (const fq of factQs) {
+    if (questions.length >= count) break;
+    questions.push(fq);
+  }
+  return shuffle(questions).slice(0, count);
+}
+
 /* ===========================================================================
    Public entry point
 =========================================================================== */
@@ -1204,8 +1292,13 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
   let fallbackVariant = 0;
   let guard = 0;
 
-  // Content subjects: questions come only from the lesson's taught facts.
-  if (skill.subject !== 'Math') {
+  // Spelling and typing have their own drill-style sets.
+  if (skill.subject === 'Spelling') {
+    questions.push(...spellingSet(skill, count));
+  } else if (skill.subject === 'Typing & Keyboarding') {
+    questions.push(...typingSet(skill, count));
+  } else if (skill.subject !== 'Math') {
+    // Content subjects: questions come only from the lesson's taught facts.
     questions.push(...taughtFactsSet(skill, count));
   }
 

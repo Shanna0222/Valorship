@@ -1,5 +1,6 @@
 import type { Skill } from './types';
 import { gradeNumber } from './teacher';
+import { courseSkillByCode, type CourseSkill } from './courseCatalog';
 
 /* ---------------------------------------------------------------------------
    AI Teacher lesson engine.
@@ -2328,6 +2329,131 @@ function mathLesson(c: Ctx): LessonDraft {
   return mathAlgebraData(c);
 }
 
+
+/* ------------------------- Expanded courses ------------------------------ */
+/* Spelling, electives, and grade-banded courses: facts come from
+   courseCatalog.ts (same source as the seed SQL), so practice only asks
+   about what the lesson teaches. */
+
+const COURSE_HOOKS: Record<string, string> = {
+  Spelling: 'Word detectives, get ready — this week’s spelling pattern is your secret code for writing words correctly.',
+  'Computer Science': 'Computers do exactly what we tell them — today you learn how to give the orders.',
+  Art: 'Artists see the world differently. Today you train your artist eyes and hands.',
+  'Online Safety': 'The internet is a big city — today you learn how to travel it safely and smartly.',
+  'Home Economics': 'Real-life skills today: the kind that make a home run well.',
+  Health: 'Your body is the only one you get — today you learn how to take care of it.',
+  Cybersecurity: 'Defenders wanted: today you learn how the pros protect systems and people.',
+  Business: 'Money, customers, and big ideas — today you think like a business owner.',
+  Biology: 'Life is amazing at every size, from cells to ecosystems. Let’s zoom in.',
+  'Trade Skills': 'Hands-on skills that build the world — safely and well.',
+  'Drama & Theater': 'The stage is yours. Today you build the craft behind the performance.',
+  Music: 'Music is patterns you can hear. Let’s make some.',
+  Spanish: '¡Vamos! Every Spanish word you learn opens a door to millions of people.',
+  'Physical Education': 'Strong body, strong mind — and a parent nearby for safety. Let’s move!',
+  'Typing & Keyboarding': 'Fingers on home row — today your keyboard speed and accuracy level up.',
+  'Personal Finance': 'Money skills are life skills. Today you learn to make money work for you.',
+};
+
+function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
+  const facts = course.facts;
+  const words = course.words;
+  const isSpelling = course.subject === 'Spelling' && words && words.length > 0;
+  const intro: string[] = [
+    `Here is what we are learning: ${course.objective}`,
+    'First, learn these key facts. Your practice questions will only ask about what this lesson teaches.',
+  ];
+  if (isSpelling) {
+    intro.push(`This week's word list: ${words.join(', ')}. Study the pattern in each word — say it, spell it out loud, then write it.`);
+  }
+  if (course.subject === 'Physical Education') {
+    intro.push('Safety first: do the movement parts with a parent nearby, warm up gently, and stop if anything hurts.');
+  }
+  if (course.subject === 'Typing & Keyboarding') {
+    intro.push('Sit tall, fingers on home row (ASDF JKL;), eyes on the screen. Accuracy first — speed follows.');
+  }
+  const workedExamples: WorkedExample[] = isSpelling
+    ? [
+        {
+          title: 'Watch me spell a list word',
+          problem: `Spell the word "${words[0]}".`,
+          steps: [
+            `Say it slowly and listen for the pattern: ${facts[0].term} — ${facts[0].definition}.`,
+            `Write it letter by letter: ${words[0].split('').join('-')}.`,
+            'Read it back to check it matches the word you heard.',
+          ],
+          answer: words[0],
+        },
+        {
+          title: 'Watch me check another',
+          problem: `Which spelling is correct for "${words[1] ?? words[0]}"?`,
+          steps: [
+            `Think about the pattern: ${facts[1]?.term ?? facts[0].term} — ${facts[1]?.definition ?? facts[0].definition}.`,
+            `The correct spelling is ${words[1] ?? words[0]}.`,
+          ],
+          answer: words[1] ?? words[0],
+        },
+      ]
+    : [
+        {
+          title: 'Watch me use the first key fact',
+          problem: `What does "${facts[0].term}" mean, and where do we see it?`,
+          steps: [
+            `${facts[0].term}: ${facts[0].definition}.`,
+            `Example: ${facts[0].example}.`,
+            `Not an example: ${facts[0].nonExample} — that is how we tell them apart.`,
+          ],
+          answer: facts[0].definition,
+        },
+        {
+          title: 'Watch me apply it',
+          problem: `How would you use "${facts[1].term}" in real life?`,
+          steps: [
+            `${facts[1].term}: ${facts[1].definition}.`,
+            `Example: ${facts[1].example}.`,
+            `Watch out: ${facts[1].nonExample} is not ${facts[1].term}.`,
+          ],
+          answer: facts[1].example,
+        },
+      ];
+  return contentLesson({
+    hook: `${c.name}, ${COURSE_HOOKS[course.subject] ?? 'today we learn something new.'} Today’s lesson: ${lowerFirst(course.name)}.`,
+    strategyName: isSpelling ? 'See the pattern, say it, spell it, check it' : 'Learn the key facts, see examples, then try it',
+    intro,
+    facts,
+    workedExamples,
+    visualTitle: course.name,
+    visual: isSpelling
+      ? {
+          kind: 'diagram',
+          title: "This week's word list",
+          items: words.map((w) => ({ label: w, note: w.split('').join(' · ') })),
+          caption: 'Study the pattern in every word. Practice will ask you to hear and spell these words.',
+        }
+      : undefined,
+    guided: isSpelling
+      ? [
+          { prompt: `Spell the word: ${words[2] ?? words[0]} (say each letter, then check)`, hint: `Pattern reminder: ${facts[0].term} — ${facts[0].definition}.`, answer: words[2] ?? words[0], explanation: `The spelling is ${words[2] ?? words[0]}.` },
+          { prompt: `What pattern are we practicing this week?`, hint: 'Look at the key facts.', answer: facts[0].term, explanation: `${facts[0].term}: ${facts[0].definition}.` },
+        ]
+      : [
+          { prompt: `In your own words, what is "${facts[2].term}"?`, hint: `Think of the example: ${facts[2].example}.`, answer: facts[2].definition, explanation: `${facts[2].term}: ${facts[2].definition}.` },
+          { prompt: `Give an example of "${facts[3].term}".`, hint: `Not this: ${facts[3].nonExample}.`, answer: facts[3].example, explanation: `Example: ${facts[3].example}.` },
+        ],
+    mistakes: [
+      { mistake: 'Jumping to practice before learning the key facts.', fix: 'Read the facts and examples first — practice only asks about those.' },
+      ...(isSpelling
+        ? [{ mistake: 'Guessing spellings letter by letter with no pattern.', fix: 'Find the pattern first, then spell by pattern chunks.' }]
+        : [{ mistake: `Mixing up ${facts[0].term} with ${facts[1].term}.`, fix: `Compare the examples: ${facts[0].example} vs ${facts[1].example}.` }]),
+    ],
+    parentTip:
+      course.subject === 'Physical Education'
+        ? 'Hands-on & supervised: do the movement activity together, warm up first, water nearby, stop if anything hurts.'
+        : course.subject === 'Spelling'
+          ? `Hands-on: call out this week's words (${words?.join(', ')}) for a mini spelling bee; celebrate pattern-spotting, not just correct letters.`
+          : 'Hands-on: connect today’s key facts to something real at home — point out an example together before practice.',
+  });
+}
+
 function fallbackLesson(c: Ctx): LessonDraft {
   const objective = (c.skill.teaching_objective ?? '').trim();
   return contentLesson({
@@ -2389,7 +2515,10 @@ export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
   };
 
   let draft: LessonDraft;
-  switch (skill.subject) {
+  const course = courseSkillByCode(skill.skill_code);
+  if (course) {
+    draft = courseLesson(c, course);
+  } else switch (skill.subject) {
     case 'Math':
       draft = mathLesson(c);
       break;
