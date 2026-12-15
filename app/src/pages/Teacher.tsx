@@ -42,7 +42,8 @@ import {
   stopSpeaking,
 } from '../lib/speech';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
-import { generateLesson } from '../lib/lessons';
+import { generateLesson, getTaughtFacts } from '../lib/lessons';
+import { createRecommendation } from '../lib/recommendations';
 import {
   checkAnswer,
   generatePracticeSet,
@@ -52,6 +53,7 @@ import {
   SUBJECTS,
   SUBJECT_META,
   subjectsForGrade,
+  type GradebookEntry,
   type MasteryLevel,
   type PracticeSession,
   type Skill,
@@ -93,6 +95,28 @@ const PRAISE = [
   'Superstar answer!',
   'That\'s the way!',
 ];
+
+/* P5 low-score insight: one flagged skill (or subject, from gradebook). */
+interface LowScoreInsight {
+  key: string;
+  skill: Skill | null;
+  subject: Subject;
+  scorePct: number;
+  label: string;
+  lowAttempts: number;
+  gradeNote: string | null;
+}
+
+const INSIGHT_DISMISS_KEY = 'valorship-dismissed-insights';
+
+function loadDismissedInsights(): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(INSIGHT_DISMISS_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -207,6 +231,13 @@ export default function Teacher() {
   const [gradePosted, setGradePosted] = useState<string | null>(null);
   const [savingLevel, setSavingLevel] = useState(false);
   const [masteredNow, setMasteredNow] = useState(false);
+  const [recommendationNote, setRecommendationNote] = useState<string | null>(null);
+  // P5 insight data: last 14 days of practice + gradebook for this student.
+  const [insightSessions, setInsightSessions] = useState<PracticeSession[]>([]);
+  const [insightGrades, setInsightGrades] = useState<GradebookEntry[]>([]);
+  const [insightsLoaded, setInsightsLoaded] = useState(false);
+  const [dismissedInsights, setDismissedInsights] = useState<Set<string>>(loadDismissedInsights);
+  const appliedSkillParamRef = useRef<string | null>(null);
   const finishedRef = useRef(false);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const answerInputRef = useRef<HTMLInputElement>(null);
@@ -295,13 +326,60 @@ export default function Teacher() {
     setSessions((data as PracticeSession[]) ?? []);
   }, [user, selectedStudent]);
 
+  const reloadInsights = useCallback(async () => {
+    if (!supabase || !user || !selectedStudent) {
+      setInsightSessions([]);
+      setInsightGrades([]);
+      setInsightsLoaded(false);
+      return;
+    }
+    const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const [sessionsRes, gradesRes] = await Promise.all([
+      supabase
+        .from('practice_sessions')
+        .select('*')
+        .eq('student_id', selectedStudent)
+        .gte('created_at', since)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      supabase
+        .from('gradebook_entries')
+        .select('*')
+        .eq('student_id', selectedStudent)
+        .gte('date', since.slice(0, 10))
+        .order('date', { ascending: false })
+        .limit(100),
+    ]);
+    setInsightSessions(sessionsRes.error ? [] : ((sessionsRes.data as PracticeSession[]) ?? []));
+    setInsightGrades(gradesRes.error ? [] : ((gradesRes.data as GradebookEntry[]) ?? []));
+    setInsightsLoaded(true);
+  }, [user, selectedStudent]);
+
   useEffect(() => {
     reloadStudentSkills();
     reloadSessions();
+    reloadInsights();
     fetchBreaks().then(({ breaks: loaded }) => setBreaks(loaded));
-  }, [reloadStudentSkills, reloadSessions]);
+  }, [reloadStudentSkills, reloadSessions, reloadInsights]);
 
   const skillById = useMemo(() => new Map(skills.map((s) => [s.id, s])), [skills]);
+
+  // Deep link: ?skill=<skill_id> (e.g. from Areas Needing Practice) selects
+  // that skill and its subject once the catalog has loaded.
+  useEffect(() => {
+    const skillParam = searchParams.get('skill');
+    if (!skillParam || appliedSkillParamRef.current === skillParam) return;
+    const skill = skillById.get(skillParam);
+    if (!skill) return;
+    appliedSkillParamRef.current = skillParam;
+    setTab('teacher');
+    setSubject(skill.subject);
+    setPickedSkillId(skill.id);
+    setSearch('');
+    resetToLesson();
+    // resetToLesson is a stable-enough local reset; guard ref prevents loops.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, skillById]);
 
   const queue = useMemo(
     () => recommendQueue(skills, studentSkills, subject, gradeBand, 5),
@@ -324,6 +402,77 @@ export default function Teacher() {
   useEffect(() => {
     setGuidedState({});
   }, [activeSkill?.id]);
+
+  // P5: recent low scores (last 14 days, under 85%). Practice is grouped by
+  // skill using the most recent try, so a good retry clears the flag;
+  // gradebook lows add context, or a subject card when no skill is known.
+  const { insights, anyRecentLow } = useMemo(() => {
+    if (!insightsLoaded || !selectedStudent) return { insights: [] as LowScoreInsight[], anyRecentLow: false };
+    const masteredIds = new Set(
+      studentSkills.filter((ss) => ss.level === 'Mastered').map((ss) => ss.skill_id),
+    );
+    const lowGradeBySubject = new Map<Subject, { entry: GradebookEntry; pct: number }>();
+    for (const entry of insightGrades) {
+      if (!entry.points_possible || lowGradeBySubject.has(entry.subject)) continue;
+      const pct = (Number(entry.score) / Number(entry.points_possible)) * 100;
+      if (pct < 85) lowGradeBySubject.set(entry.subject, { entry, pct });
+    }
+    const bySkill = new Map<string, PracticeSession[]>();
+    for (const session of insightSessions) {
+      const rows = bySkill.get(session.skill_id) ?? [];
+      rows.push(session);
+      bySkill.set(session.skill_id, rows);
+    }
+    const list: LowScoreInsight[] = [];
+    bySkill.forEach((rows, skillId) => {
+      const latest = rows[0];
+      const pct = Number(latest.score_pct);
+      if (pct >= 85 || masteredIds.has(skillId)) return;
+      const skill = skillById.get(skillId);
+      if (!skill) return;
+      const grade = lowGradeBySubject.get(skill.subject);
+      let gradeNote: string | null = null;
+      if (grade) {
+        lowGradeBySubject.delete(skill.subject);
+        // Skip the auto-posted grade for this same practice set.
+        if (!grade.entry.assignment_name.includes(skill.name)) {
+          gradeNote = `Gradebook also shows ${Math.round(grade.pct)}% on “${grade.entry.assignment_name}” (${skill.subject}).`;
+        }
+      }
+      list.push({
+        key: `${selectedStudent}:${skillId}:${latest.created_at}:${Math.round(pct)}`,
+        skill,
+        subject: skill.subject,
+        scorePct: Math.round(pct),
+        label: skill.name,
+        lowAttempts: rows.filter((r) => Number(r.score_pct) < 85).length,
+        gradeNote,
+      });
+    });
+    lowGradeBySubject.forEach(({ entry, pct }, subject) => {
+      list.push({
+        key: `${selectedStudent}:gradebook:${subject}:${entry.date}:${entry.assignment_name}`,
+        skill: null,
+        subject,
+        scorePct: Math.round(pct),
+        label: entry.assignment_name,
+        lowAttempts: 1,
+        gradeNote: null,
+      });
+    });
+    const visible = list
+      .filter((insight) => !dismissedInsights.has(insight.key))
+      .sort((a, b) => a.scorePct - b.scorePct)
+      .slice(0, 3);
+    return { insights: visible, anyRecentLow: list.length > 0 };
+  }, [insightsLoaded, selectedStudent, insightSessions, insightGrades, studentSkills, skillById, dismissedInsights]);
+
+  const positiveInsightKey = `positive:${selectedStudent}:${new Date().toISOString().slice(0, 10)}`;
+  const showPositiveInsight =
+    insightsLoaded &&
+    !anyRecentLow &&
+    (insightSessions.length > 0 || insightGrades.length > 0) &&
+    !dismissedInsights.has(positiveInsightKey);
 
   const searchResults = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -355,6 +504,7 @@ export default function Teacher() {
     setSaveNote(null);
     setGradePosted(null);
     setMasteredNow(false);
+    setRecommendationNote(null);
     finishedRef.current = false;
   }
 
@@ -379,11 +529,14 @@ export default function Teacher() {
   }
 
   function startPractice() {
-    if (!activeSkill) return;
+    if (activeSkill) beginPractice(activeSkill);
+  }
+
+  function beginPractice(skill: Skill) {
     stopSpeaking();
     setSpeaking(null);
     autoQuestionRef.current = null;
-    setQuestions(generatePracticeSet(activeSkill, PRACTICE_COUNT));
+    setQuestions(generatePracticeSet(skill, PRACTICE_COUNT));
     setQIndex(0);
     setInput('');
     setSelectedChoice(null);
@@ -395,8 +548,47 @@ export default function Teacher() {
     setSaveNote(null);
     setGradePosted(null);
     setMasteredNow(false);
+    setRecommendationNote(null);
     finishedRef.current = false;
     setPhase('practice');
+  }
+
+  function scrollToTeacherSection(id: string) {
+    window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+
+  /** P5 actions: jump straight to a flagged skill's review lesson or quiz. */
+  function reviewSkill(skill: Skill) {
+    setTab('teacher');
+    setSubject(skill.subject);
+    setPickedSkillId(skill.id);
+    setSearch('');
+    resetToLesson();
+    scrollToTeacherSection('teacher-lesson');
+  }
+
+  function quizSkill(skill: Skill) {
+    setTab('teacher');
+    setSubject(skill.subject);
+    setPickedSkillId(skill.id);
+    setSearch('');
+    beginPractice(skill);
+    scrollToTeacherSection('teacher-practice');
+  }
+
+  function dismissInsight(key: string) {
+    setDismissedInsights((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      try {
+        window.sessionStorage.setItem(INSIGHT_DISMISS_KEY, JSON.stringify([...next]));
+      } catch {
+        /* session-only dismissal still applies in memory */
+      }
+      return next;
+    });
   }
 
   const currentQuestion = questions[qIndex];
@@ -606,6 +798,35 @@ export default function Teacher() {
         reloadSessions();
       }
     }
+
+    // P4: a strong finish sends a mastery recommendation to the parent
+    // approval queue (deduped; graceful before schema-v2). Advancement is
+    // never automatic — the parent still approves, here or from the queue.
+    if (scorePct >= 80 && activeLevel !== 'Mastered') {
+      const rec = await createRecommendation({
+        parentId: user.id,
+        studentId: selectedStudent,
+        skillId: activeSkill.id,
+        subject: activeSkill.subject,
+        kind: 'mastery',
+        reason: `Scored ${Math.round(scorePct)}% (${finalCorrect}/${total}) on workbook practice for “${activeSkill.name}”.`,
+        scorePct: Math.round(scorePct),
+      });
+      if (rec.created) {
+        setRecommendationNote(
+          isStudentPortal
+            ? 'Sent to your parent’s approval queue — ask your parent to approve mastery.'
+            : 'Sent to the parent approval queue — approve it below now, or later from the queue on the Dashboard.',
+        );
+      } else if (!rec.unavailable) {
+        setRecommendationNote(
+          isStudentPortal
+            ? 'This is already in your parent’s approval queue — ask your parent to approve mastery.'
+            : 'This is already in the parent approval queue — approve it below now, or later from the queue on the Dashboard.',
+        );
+      }
+    }
+    reloadInsights();
 
     // Valor Coins for first-try correct answers, capped per session.
     const coins = Math.min(COIN_SESSION_CAP, finalFirstTry * COINS_PER_FIRST_TRY);
@@ -914,6 +1135,144 @@ export default function Teacher() {
             </div>
           </div>
 
+          {/* P5 insight: recent low scores + review help ------------------- */}
+          {insights.map((insight) => {
+            const skill = insight.skill;
+            const prereq = skill?.prerequisite_skill_id
+              ? skillById.get(skill.prerequisite_skill_id)
+              : undefined;
+            const facts = skill ? getTaughtFacts(skill).slice(0, 3) : [];
+            const reviewLesson = skill ? generateLesson(skill, studentName) : null;
+            return (
+              <section
+                key={insight.key}
+                className="card animate-fade-up mt-6 border-gold-300 bg-gold-50/60 px-6 py-6 sm:px-8"
+                aria-label={`Review help for ${insight.label}`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="page-eyebrow">Teacher insight · last 14 days</p>
+                    <h3 className="mt-1 font-display text-xl font-semibold text-navy-900">
+                      {isStudentPortal
+                        ? `You scored ${insight.scorePct}% on ${insight.label} — let’s review it together!`
+                        : `${studentName} scored ${insight.scorePct}% on ${insight.label} (${insight.subject}${skill?.domain ? ` · ${skill.domain}` : ''})`}
+                    </h3>
+                    <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-navy-700">
+                      {insight.lowAttempts > 1
+                        ? `${insight.lowAttempts} recent tries under 85% — a short review lesson usually makes it click.`
+                        : 'A short review lesson usually makes it click — no rush, and no penalty for needing another pass.'}
+                      {insight.gradeNote ? ` ${insight.gradeNote}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dismissInsight(insight.key)}
+                    className="btn-ghost shrink-0 px-4 py-2 text-sm"
+                    aria-label={`Dismiss review help for ${insight.label}`}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <div className="rounded-3xl bg-white px-5 py-4 ring-1 ring-gold-200">
+                    <p className="font-display text-base font-semibold text-navy-900">
+                      Suggested review topics
+                    </p>
+                    <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[15px] leading-relaxed text-navy-700">
+                      {skill?.domain && <li>{skill.domain} ({insight.subject})</li>}
+                      {prereq && <li>First, the step before: {prereq.name}</li>}
+                      {facts.map((fact) => (
+                        <li key={fact.term}>
+                          <strong className="capitalize text-navy-900">{fact.term}:</strong>{' '}
+                          {fact.definition}
+                        </li>
+                      ))}
+                      {!skill && <li>{insight.subject} — reopen the lesson path below and pick the skill that felt hardest.</li>}
+                    </ul>
+                  </div>
+                  <div className="rounded-3xl bg-white px-5 py-4 ring-1 ring-gold-200">
+                    <p className="font-display text-base font-semibold text-navy-900">
+                      Tutoring recommendations
+                    </p>
+                    <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[15px] leading-relaxed text-navy-700">
+                      <li>
+                        Re-teach{reviewLesson ? ` with the “${reviewLesson.strategyName}” strategy` : ''} — lesson first, questions after.
+                      </li>
+                      <li>Guided practice together, with hints, before trying alone.</li>
+                      <li>
+                        {isStudentPortal ? 'Hands-on idea to try with a grown-up: ' : 'Hands-on parent tip: '}
+                        {reviewLesson?.parentTip ??
+                          'Build or act out the idea with household objects, then return to the workbook.'}
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-wrap gap-3">
+                  {skill ? (
+                    <>
+                      <button type="button" onClick={() => reviewSkill(skill)} className="btn-primary px-6 py-3 text-base">
+                        <IconTeacher className="h-5 w-5" />
+                        Generate review lesson
+                      </button>
+                      <button type="button" onClick={() => quizSkill(skill)} className="btn-navy px-6 py-3 text-base">
+                        <IconCheck className="h-5 w-5" />
+                        Generate quiz
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          printWorksheet(
+                            skill,
+                            student ? `${student.first_name} ${student.last_name}` : studentName,
+                            generatePracticeSet(skill, PRACTICE_COUNT),
+                          )
+                        }
+                        className="btn-ghost px-6 py-3 text-base"
+                      >
+                        <IconPrinter className="h-5 w-5" />
+                        Practice worksheet
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab('teacher');
+                        handleSubjectChange(insight.subject);
+                        scrollToTeacherSection('teacher-lesson');
+                      }}
+                      className="btn-primary px-6 py-3 text-base"
+                    >
+                      <IconTeacher className="h-5 w-5" />
+                      Open {insight.subject} lessons
+                    </button>
+                  )}
+                </div>
+              </section>
+            );
+          })}
+          {showPositiveInsight && (
+            <section className="card animate-fade-up mt-6 border-emerald-200 bg-emerald-50/70 px-6 py-4 sm:px-8" aria-label="Recent scores look strong">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[15px] font-medium leading-relaxed text-emerald-900">
+                  {isStudentPortal
+                    ? 'Your recent scores look strong — keep going!'
+                    : `${studentName}’s recent scores (last 14 days) are all 85% or above — nice work.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => dismissInsight(positiveInsightKey)}
+                  className="btn-ghost shrink-0 px-4 py-2 text-sm"
+                  aria-label="Dismiss positive score note"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </section>
+          )}
+
           {tab === 'friday' && student && user && activeBreak && !fridayOverride ? (
             <section className="card animate-fade-up mt-6 px-6 py-10 text-center sm:px-10" aria-label="Friday Test paused for break">
               <p className="text-4xl" aria-hidden="true">🎄</p>
@@ -972,7 +1331,7 @@ export default function Teacher() {
             {/* Main column: lesson / practice / results --------------------- */}
             <div className="min-w-0">
               {phase === 'lesson' && activeSkill && (
-                <section className="card animate-fade-up overflow-hidden" style={{ animationDelay: '140ms' }}>
+                <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 overflow-hidden" style={{ animationDelay: '140ms' }}>
                   <div className="navy-panel px-6 py-6 text-white sm:px-8">
                     <div className="relative flex items-start gap-4">
                       <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
@@ -1251,7 +1610,7 @@ export default function Teacher() {
               )}
 
               {phase === 'practice' && activeSkill && currentQuestion && (
-                <section className="card animate-fade-up px-6 py-6 sm:px-8" aria-live="polite">
+                <section id="teacher-practice" className="card animate-fade-up scroll-mt-6 px-6 py-6 sm:px-8" aria-live="polite">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="page-eyebrow">
                       {studentName}'s workbook · {activeSkill.name}
@@ -1504,6 +1863,12 @@ export default function Teacher() {
                         </span>
                       </div>
                     )}
+                    {recommendationNote && !masteredNow && (
+                      <div className="alert-success mt-4">
+                        <IconCheck className="mt-0.5 h-5 w-5 shrink-0" />
+                        <span>{recommendationNote}</span>
+                      </div>
+                    )}
                     {saveNote && <div className="alert-error mt-4">{saveNote}</div>}
 
                     {masteredNow ? (
@@ -1521,7 +1886,7 @@ export default function Teacher() {
                           {scorePct >= 80 ? '⭐ Great work!' : 'Keep practicing — you are getting there!'}
                         </p>
                         <p className="mt-1 text-[15px] leading-relaxed text-navy-700">
-                          Ask your parent to mark mastery for “{activeSkill.name}” when
+                          Ask your parent to approve mastery for “{activeSkill.name}” when
                           they have seen you do it on your own.
                         </p>
                       </div>
@@ -1533,8 +1898,9 @@ export default function Teacher() {
                         <p className="mt-1 text-[15px] leading-relaxed text-emerald-800">
                           {studentName} scored {scorePct}% on this practice. If you have seen{' '}
                           {studentName} show this skill independently, you can approve mastery
-                          now (+{COIN_AWARDS.mastery} Valor Coins). If not, keep practicing —
-                          there is no rush.
+                          now (+{COIN_AWARDS.mastery} Valor Coins)
+                          {recommendationNote ? ', or decide later from the approval queue on the Dashboard' : ''}.
+                          If not, keep practicing — there is no rush.
                         </p>
                         <button
                           type="button"

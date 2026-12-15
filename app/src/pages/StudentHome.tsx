@@ -5,19 +5,19 @@ import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import BreakBanner from '../components/BreakBanner';
+import ProgressOverview from '../components/ProgressOverview';
+import { BadgeShelf } from '../components/BadgeShelf';
 import {
   Avatar,
   IconArrowRight,
   IconBook,
-  IconCheck,
   IconRewards,
-  IconSparkle,
   IconTeacher,
   LoadingState,
   ValorCoin,
 } from '../components/ui';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
-import { SUBJECTS, SUBJECT_META, subjectsForGrade, percentage, type GradebookEntry, type Skill, type StudentSkill, type Subject } from '../lib/types';
+import { SUBJECTS, SUBJECT_META, subjectsForGrade, type Skill, type StudentSkill, type Subject } from '../lib/types';
 
 const SUBJECT_EMOJI: Record<Subject, string> = Object.fromEntries(
   SUBJECTS.map((s) => [s, SUBJECT_META[s].emoji]),
@@ -33,7 +33,6 @@ export default function StudentHome() {
   const { students, loading: studentsLoading, currentStudent: student } = useStudents();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [studentSkills, setStudentSkills] = useState<StudentSkill[]>([]);
-  const [grades, setGrades] = useState<GradebookEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -43,20 +42,13 @@ export default function StudentHome() {
     }
     let cancelled = false;
     async function load() {
-      const [skillsRes, ssRes, gradesRes] = await Promise.all([
+      const [skillsRes, ssRes] = await Promise.all([
         supabase!.from('skills').select('*').order('sort_order'),
         supabase!.from('student_skills').select('*').eq('student_id', student!.id),
-        supabase!
-          .from('gradebook_entries')
-          .select('*')
-          .eq('student_id', student!.id)
-          .order('date', { ascending: false })
-          .limit(5),
       ]);
       if (cancelled) return;
       setSkills((skillsRes.data as Skill[]) ?? []);
       setStudentSkills((ssRes.data as StudentSkill[]) ?? []);
-      setGrades((gradesRes.data as GradebookEntry[]) ?? []);
       setLoading(false);
     }
     load();
@@ -75,10 +67,6 @@ export default function StudentHome() {
     })).filter((entry) => entry.next);
   }, [student, skills, studentSkills]);
 
-  const masteredCount = studentSkills.filter((ss) => ss.level === 'Mastered').length;
-  const inProgressCount = studentSkills.filter((ss) =>
-    ['Learning', 'Practicing', 'Near Mastery'].includes(ss.level),
-  ).length;
   const isFriday = new Date().getDay() === 5;
 
   if (!configured) return <SetupNotice />;
@@ -191,67 +179,14 @@ export default function StudentHome() {
         </Link>
       </section>
 
-      {/* My progress (read-only) ------------------------------------------- */}
-      <section className="card animate-fade-up mt-8 p-6 sm:p-8" style={{ animationDelay: '240ms' }}>
-        <h2 className="section-title flex items-center gap-2">
-          <IconSparkle className="h-6 w-6 text-gold-600" /> My progress
-        </h2>
-        <div className="mt-5 grid grid-cols-3 gap-3 text-center">
-          <div className="rounded-3xl bg-emerald-50 px-3 py-5 ring-1 ring-emerald-100">
-            <p className="font-display text-3xl font-bold text-emerald-700">{masteredCount}</p>
-            <p className="mt-1 text-xs font-bold uppercase tracking-wide text-emerald-700">
-              Skills mastered
-            </p>
-          </div>
-          <div className="rounded-3xl bg-sky-50 px-3 py-5 ring-1 ring-sky-100">
-            <p className="font-display text-3xl font-bold text-sky-700">{inProgressCount}</p>
-            <p className="mt-1 text-xs font-bold uppercase tracking-wide text-sky-700">
-              In progress
-            </p>
-          </div>
-          <div className="rounded-3xl bg-gold-50 px-3 py-5 ring-1 ring-gold-200">
-            <p className="font-display text-3xl font-bold text-gold-700">{student.lifetime_coins ?? 0}</p>
-            <p className="mt-1 text-xs font-bold uppercase tracking-wide text-gold-700">
-              Coins earned all-time
-            </p>
-          </div>
-        </div>
-
-        <h3 className="mt-7 text-sm font-bold uppercase tracking-[0.14em] text-navy-400">
-          Recent grades
-        </h3>
-        {grades.length === 0 ? (
-          <p className="mt-3 text-[15px] text-navy-600">
-            No grades yet — finish a lesson practice and your score will show up here.
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-navy-50">
-            {grades.map((g) => {
-              const pct = percentage(Number(g.score), Number(g.points_possible));
-              return (
-                <li key={g.id} className="flex items-center gap-3 py-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
-                    <IconCheck className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-navy-900">{g.assignment_name}</p>
-                    <p className="text-xs font-medium text-navy-500">
-                      {g.subject} · {g.date}
-                    </p>
-                  </div>
-                  <span className="pill shrink-0 bg-gold-50 text-gold-700 ring-gold-200">
-                    {g.score}/{g.points_possible} · {Math.round(pct)}%
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <p className="mt-5 text-sm text-navy-500">
-          Grades post by themselves when you finish practice. Ask your parent to mark a skill
-          Mastered when you're ready. 💛
+      {/* My progress (read-only) + badges ------------------------------- */}
+      <ProgressOverview student={student} variant="student" skills={skills} />
+      {(student.lifetime_coins ?? 0) > 0 && (
+        <p className="mt-4 text-center text-sm font-semibold text-navy-500">
+          🪙 {student.lifetime_coins} Valor Coins earned all-time — nice work!
         </p>
-      </section>
+      )}
+      <BadgeShelf student={student} />
 
       {students.length > 1 && (
         <p className="mt-6 text-center text-sm text-navy-400">

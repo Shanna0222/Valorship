@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
+import { RecommendationsQueue } from '../components/RecommendationsQueue';
 import { CoinToast, EmptyState, IconBook, IconCheck, IconSkills, IconStudents, LoadingState, PageHeader } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import {
@@ -110,6 +111,297 @@ function MasteryControl({
   );
 }
 
+/* ---------------------------------------------------------------------------
+   P3 — Skill tree: one subject at a time, skills laid out as a path by
+   following the prerequisite → next chain, grouped into grade-band and
+   domain sections. ✓ Mastered · ◐ in progress · ○ not yet / locked.
+   The first non-mastered skill whose prerequisite is mastered is "Up next".
+   Tapping a node opens its detail + the same parent mastery control.
+--------------------------------------------------------------------------- */
+function SkillTree({
+  subject,
+  subjectSkills,
+  skillById,
+  levelFor,
+  studentGradeBand,
+  savingId,
+  onSelectLevel,
+}: {
+  subject: Subject;
+  subjectSkills: Skill[];
+  skillById: Map<string, Skill>;
+  levelFor: (skillId: string) => StudentSkill | undefined;
+  studentGradeBand: GradeBand;
+  savingId: string | null;
+  onSelectLevel: (skill: Skill, level: MasteryLevel) => void;
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const { sections, upNextId } = useMemo(() => {
+    const inSubject = new Map(subjectSkills.map((s) => [s.id, s]));
+    const bySortOrder = [...subjectSkills].sort((a, b) => a.sort_order - b.sort_order);
+
+    // Walk the chain: start at skills whose prerequisite is outside this
+    // subject (or none), follow next_skill_id, then sweep up anything left
+    // (branches/cycles) in sort order. Position in this walk = path order.
+    const chainIndex = new Map<string, number>();
+    const walk = (start: Skill) => {
+      let current: Skill | undefined = start;
+      while (current && !chainIndex.has(current.id)) {
+        chainIndex.set(current.id, chainIndex.size);
+        current = current.next_skill_id ? inSubject.get(current.next_skill_id) : undefined;
+      }
+    };
+    bySortOrder
+      .filter((s) => !s.prerequisite_skill_id || !inSubject.has(s.prerequisite_skill_id))
+      .forEach(walk);
+    bySortOrder.forEach(walk);
+
+    const levelOf = (skill: Skill): MasteryLevel =>
+      levelFor(skill.id)?.level ?? 'Not Introduced';
+    const prereqMastered = (skill: Skill): boolean => {
+      if (!skill.prerequisite_skill_id) return true;
+      const prereq = skillById.get(skill.prerequisite_skill_id);
+      return !prereq || levelOf(prereq) === 'Mastered';
+    };
+    const upNext = [...subjectSkills]
+      .sort((a, b) => (chainIndex.get(a.id) ?? 0) - (chainIndex.get(b.id) ?? 0))
+      .find((s) => levelOf(s) !== 'Mastered' && prereqMastered(s));
+
+    // Group into grade-band → domain sections, keeping path order inside.
+    const gradeGroups = new Map<string, Map<string, Skill[]>>();
+    [...subjectSkills]
+      .sort((a, b) => (chainIndex.get(a.id) ?? 0) - (chainIndex.get(b.id) ?? 0))
+      .forEach((skill) => {
+        const grade = skill.grade_band ?? 'Kindergarten';
+        const domain = skill.domain ?? 'General';
+        if (!gradeGroups.has(grade)) gradeGroups.set(grade, new Map());
+        const domains = gradeGroups.get(grade)!;
+        if (!domains.has(domain)) domains.set(domain, []);
+        domains.get(domain)!.push(skill);
+      });
+    const orderedSections = [...gradeGroups.entries()]
+      .sort(
+        ([a], [b]) =>
+          GRADE_BANDS.indexOf(a as GradeBand) - GRADE_BANDS.indexOf(b as GradeBand),
+      )
+      .map(([grade, domains]) => ({
+        grade,
+        domains: [...domains.entries()].map(([domain, skills]) => ({ domain, skills })),
+      }));
+
+    return { sections: orderedSections, upNextId: upNext?.id ?? null };
+  }, [subjectSkills, skillById, levelFor]);
+
+  if (subjectSkills.length === 0) {
+    return (
+      <div className="card animate-fade-up mt-4">
+        <EmptyState icon={<IconSkills className="h-8 w-8" />} title={`No ${subject} skills yet`}>
+          This subject has no skills in the catalog yet. Pick another subject above.
+        </EmptyState>
+      </div>
+    );
+  }
+
+  const header = SUBJECT_HEADERS[subject];
+
+  return (
+    <section className="card animate-fade-up mt-4 overflow-hidden" aria-label={`${subject} skill tree`}>
+      <div className={`bg-gradient-to-r px-6 py-5 sm:px-8 ${header.band}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className={`h-3 w-3 rounded-full shadow-soft ${header.dot}`} />
+            <div>
+              <h2 className="section-title">
+                {header.emoji} {subject} path
+              </h2>
+              <p className="mt-0.5 text-sm text-navy-600">{header.blurb}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs font-bold">
+            <span className="pill bg-emerald-50 text-emerald-700 ring-emerald-200">✓ Mastered</span>
+            <span className="pill bg-gold-50 text-gold-700 ring-gold-300">◐ In progress</span>
+            <span className="pill bg-navy-50 text-navy-500 ring-navy-200">○ Not yet · 🔒 locked</span>
+          </div>
+        </div>
+        <p className="mt-3 text-[13px] font-medium text-navy-600">
+          Follow the path top to bottom. Tap any skill to see its teaching goal and set
+          its level — you decide, and nothing advances automatically.
+        </p>
+      </div>
+
+      {sections.map(({ grade, domains }) => (
+        <div key={grade}>
+          <h3
+            className={`flex flex-wrap items-center gap-2 border-t border-navy-50 px-6 py-2.5 text-xs font-extrabold uppercase tracking-[0.14em] sm:px-8 ${
+              grade === studentGradeBand
+                ? 'bg-gold-50 text-gold-800'
+                : 'bg-cream-50 text-navy-500'
+            }`}
+          >
+            {grade}
+            {grade === studentGradeBand && (
+              <span className="rounded-full bg-gold-500 px-2 py-0.5 text-[10px] font-extrabold normal-case tracking-normal text-navy-950">
+                Current grade
+              </span>
+            )}
+          </h3>
+          {domains.map(({ domain, skills: domainSkills }) => (
+            <div key={domain} className="px-4 pb-2 pt-4 sm:px-6">
+              <h4 className="flex items-center gap-2 px-2 text-[13px] font-extrabold uppercase tracking-wide text-gold-700">
+                <span className="h-px w-6 bg-gold-300" aria-hidden="true" />
+                {domain}
+                <span className="font-semibold normal-case tracking-normal text-navy-400">
+                  ({domainSkills.length})
+                </span>
+              </h4>
+              <ol className="relative ml-5 mt-3 border-l-2 border-dashed border-navy-100">
+                {domainSkills.map((skill) => {
+                  const current = levelFor(skill.id);
+                  const level = current?.level ?? 'Not Introduced';
+                  const mastered = level === 'Mastered';
+                  const inProgress = IN_PROGRESS_LEVELS.includes(level);
+                  const prereq = skill.prerequisite_skill_id
+                    ? skillById.get(skill.prerequisite_skill_id)
+                    : undefined;
+                  const locked =
+                    !mastered &&
+                    !inProgress &&
+                    !!prereq &&
+                    (levelFor(prereq.id)?.level ?? 'Not Introduced') !== 'Mastered';
+                  const isUpNext = skill.id === upNextId;
+                  const expanded = expandedId === skill.id;
+                  const next = skill.next_skill_id
+                    ? skillById.get(skill.next_skill_id)
+                    : undefined;
+                  return (
+                    <li key={skill.id} className="relative pb-3 pl-8 last:pb-1">
+                      <span
+                        aria-hidden="true"
+                        className={`absolute -left-[17px] top-1 flex h-8 w-8 items-center justify-center rounded-full text-sm font-extrabold ring-4 ring-white ${
+                          mastered
+                            ? 'bg-emerald-500 text-white shadow-soft'
+                            : inProgress
+                              ? 'bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold'
+                              : isUpNext
+                                ? 'bg-white text-gold-700 ring-gold-300'
+                                : 'bg-navy-50 text-navy-400 ring-navy-100'
+                        }`}
+                      >
+                        {mastered ? '✓' : inProgress ? '◐' : locked ? '🔒' : '○'}
+                      </span>
+                      <div
+                        className={`rounded-2xl border px-4 py-3 transition-colors ${
+                          isUpNext
+                            ? 'border-gold-400 bg-gold-50 shadow-gold ring-1 ring-gold-300'
+                            : mastered
+                              ? 'border-emerald-100 bg-emerald-50/50'
+                              : 'border-navy-50 bg-white hover:bg-cream-50'
+                        } ${locked ? 'opacity-70' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => setExpandedId(expanded ? null : skill.id)}
+                          className="flex w-full flex-wrap items-center gap-2 text-left"
+                        >
+                          <span
+                            className={`font-semibold ${
+                              mastered ? 'text-emerald-900' : 'text-navy-900'
+                            }`}
+                          >
+                            {skill.name}
+                          </span>
+                          {skill.skill_code && (
+                            <span className="rounded-md bg-navy-900 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wide text-gold-300">
+                              {skill.skill_code}
+                            </span>
+                          )}
+                          {isUpNext && (
+                            <span className="pill bg-gold-500 text-navy-950 ring-gold-600">
+                              ★ Up next
+                            </span>
+                          )}
+                          {inProgress && (
+                            <span className={`pill ${levelStyles[level].pill}`}>{level}</span>
+                          )}
+                          {mastered && current?.parent_approved && (
+                            <span className="pill bg-emerald-50 text-emerald-700 ring-emerald-200">
+                              <IconCheck className="h-3 w-3" />
+                              Parent-approved
+                            </span>
+                          )}
+                          {locked && prereq && (
+                            <span className="text-xs font-medium text-navy-400">
+                              Locked — master “{prereq.name}” first
+                            </span>
+                          )}
+                          <span
+                            aria-hidden="true"
+                            className={`ml-auto inline-block text-navy-400 transition-transform ${
+                              expanded ? 'rotate-90' : ''
+                            }`}
+                          >
+                            ›
+                          </span>
+                        </button>
+
+                        {expanded && (
+                          <div className="mt-3 border-t border-navy-50 pt-3">
+                            {skill.description && (
+                              <p className="text-sm leading-relaxed text-navy-600">
+                                {skill.description}
+                              </p>
+                            )}
+                            {(skill.teaching_objective || skill.mastery_requirement) && (
+                              <div className="mt-2 space-y-1.5 rounded-xl bg-cream-100 px-3.5 py-3 text-[13px] leading-relaxed text-navy-600">
+                                {skill.teaching_objective && (
+                                  <p>
+                                    <span className="font-bold text-navy-800">Teach: </span>
+                                    {skill.teaching_objective}
+                                  </p>
+                                )}
+                                {skill.mastery_requirement && (
+                                  <p>
+                                    <span className="font-bold text-navy-800">
+                                      Mastered when:{' '}
+                                    </span>
+                                    {skill.mastery_requirement}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            <div className="mt-2 text-xs font-medium tracking-wide text-navy-400">
+                              {prereq ? `After: ${prereq.name}` : 'Starting skill'}
+                              {next ? `  ·  Next: ${next.name}` : ''}
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                              <p className="text-[13px] font-medium text-navy-600">
+                                Set the level yourself — marking Mastered asks for your
+                                approval first.
+                              </p>
+                              <MasteryControl
+                                skill={skill}
+                                level={level}
+                                saving={savingId === skill.id}
+                                onSelect={(l) => onSelectLevel(skill, l)}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          ))}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 interface DomainGroup {
   domain: string;
   skills: Skill[];
@@ -138,6 +430,8 @@ export default function Skills() {
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [coinToast, setCoinToast] = useState<{ amount: number; message: string } | null>(null);
+  const [view, setView] = useState<'tree' | 'list'>('tree');
+  const [treeSubject, setTreeSubject] = useState<Subject>('Math');
 
   // Start on the selected student's grade band; follow global switches.
   const prevStudentRef = useRef('');
@@ -278,6 +572,43 @@ export default function Skills() {
     return result;
   }, [shownSkills]);
 
+  const selectedStudentObj = students.find((s) => s.id === selectedStudent);
+  const studentGradeBand = normalizeGrade(selectedStudentObj?.grade_level);
+  const studentGradeNum =
+    studentGradeBand === 'Kindergarten'
+      ? 0
+      : Number(studentGradeBand.replace('Grade ', '')) || 0;
+  const gradeSubjects = subjectsForGrade(studentGradeNum);
+  const otherSubjects = SUBJECTS.filter((s) => !gradeSubjects.includes(s));
+
+  // Per-subject progress: % mastered within the student's grade band, plus overall.
+  const subjectProgress = useMemo(() => {
+    const progress = new Map<
+      Subject,
+      { gradeTotal: number; gradeMastered: number; total: number; mastered: number }
+    >();
+    SUBJECTS.forEach((subject) =>
+      progress.set(subject, { gradeTotal: 0, gradeMastered: 0, total: 0, mastered: 0 }),
+    );
+    skills.forEach((skill) => {
+      const entry = progress.get(skill.subject);
+      if (!entry) return;
+      const mastered = (levelFor(skill.id)?.level ?? 'Not Introduced') === 'Mastered';
+      entry.total += 1;
+      if (mastered) entry.mastered += 1;
+      if ((skill.grade_band ?? 'Kindergarten') === studentGradeBand) {
+        entry.gradeTotal += 1;
+        if (mastered) entry.gradeMastered += 1;
+      }
+    });
+    return progress;
+  }, [skills, levelFor, studentGradeBand]);
+
+  const treeSkills = useMemo(
+    () => skills.filter((s) => s.subject === treeSubject),
+    [skills, treeSubject],
+  );
+
   if (!configured) return <SetupNotice />;
 
   async function setLevel(skill: Skill, newLevel: MasteryLevel) {
@@ -360,6 +691,57 @@ export default function Skills() {
     setInProgressOnly(false);
   }
 
+  const renderSubjectProgressCard = (subject: Subject) => {
+  const progress = subjectProgress.get(subject) ?? {
+    gradeTotal: 0,
+    gradeMastered: 0,
+    total: 0,
+    mastered: 0,
+  };
+  const gradePct = progress.gradeTotal
+    ? Math.round((progress.gradeMastered / progress.gradeTotal) * 100)
+    : null;
+  const overallPct = progress.total
+    ? Math.round((progress.mastered / progress.total) * 100)
+    : 0;
+  const selected = subject === treeSubject;
+  return (
+    <button
+      key={subject}
+      type="button"
+      aria-pressed={selected}
+      onClick={() => setTreeSubject(subject)}
+      className={`rounded-3xl border bg-white p-4 text-left shadow-soft transition duration-200 hover:-translate-y-0.5 hover:shadow-lift ${
+        selected
+          ? 'border-gold-400 ring-2 ring-gold-300'
+          : 'border-navy-100 hover:border-gold-200'
+      }`}
+    >
+      <span className="flex items-center justify-between gap-2">
+        <span className="font-semibold text-navy-900">
+          {SUBJECT_META[subject].emoji} {subject}
+        </span>
+        <span className="text-sm font-extrabold text-emerald-700">
+          {gradePct !== null ? `${gradePct}%` : `${overallPct}%`}
+        </span>
+      </span>
+      <span className="mt-2.5 block h-2.5 overflow-hidden rounded-full bg-navy-50 ring-1 ring-inset ring-navy-100">
+        <span
+          className="block h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-600 transition-all duration-700"
+          style={{ width: `${gradePct ?? overallPct}%` }}
+        />
+      </span>
+      <span className="mt-2 block text-xs font-medium leading-relaxed text-navy-500">
+        {progress.gradeTotal > 0
+          ? `${studentGradeBand}: ${progress.gradeMastered} of ${progress.gradeTotal} mastered`
+          : `No ${studentGradeBand} skills in this subject`}
+        {' · '}
+        Overall: {progress.mastered} of {progress.total} ({overallPct}%)
+      </span>
+    </button>
+  );
+  };
+
   const totalSkills = skills.length;
   const selectedStudentName = students.find((s) => s.id === selectedStudent)?.first_name;
 
@@ -368,7 +750,7 @@ export default function Skills() {
       <PageHeader
         eyebrow="Learning paths"
         title="Skill Mastery"
-        subtitle="The full K–12 catalog — 472 skills across four subjects. Filter by subject and grade, tap a segment to set the level. You decide every step, and mastery always needs your approval."
+        subtitle="The full K–12 catalog — 735 skills across 20 subjects. Follow each subject as a skill-tree path, or switch to the list to search and filter. You decide — nothing advances automatically, and mastery always needs your approval."
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
@@ -412,6 +794,37 @@ export default function Skills() {
                   ))}
                 </select>
               </label>
+              <div className="label">
+                View
+                <div
+                  role="group"
+                  aria-label="Skills view"
+                  className="mt-1.5 flex items-center gap-1 rounded-full border border-navy-100 bg-cream-100 p-1"
+                >
+                  {(
+                    [
+                      ['tree', '🌳 Tree'],
+                      ['list', '☰ List'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={view === value}
+                      onClick={() => setView(value)}
+                      className={`rounded-full px-4 py-1.5 text-sm font-bold transition-colors ${
+                        view === value
+                          ? 'bg-navy-900 text-white shadow-soft'
+                          : 'text-navy-600 hover:bg-white hover:text-navy-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {view === 'list' && (
+                <>
               <label className="label">
                 Grade level
                 <select
@@ -450,10 +863,13 @@ export default function Skills() {
                   {inProgressCount}
                 </span>
               </button>
+                </>
+              )}
             </div>
 
+            {view === 'list' && (
             <div className="mt-5 flex flex-wrap gap-2">
-              {(['All', ...subjectsForGrade(gradeFilter === 'Kindergarten' ? 0 : Number(String(gradeFilter).replace('Grade ', '')) || 0)] as const).map((subject) => {
+              {(['All', ...(gradeFilter === 'All' ? SUBJECTS : subjectsForGrade(gradeFilter === 'Kindergarten' ? 0 : Number(String(gradeFilter).replace('Grade ', '')) || 0))] as const).map((subject) => {
                 const subjectTotal =
                   subject === 'All' ? totalSkills : skills.filter((s) => s.subject === subject).length;
                 return (
@@ -474,6 +890,7 @@ export default function Skills() {
                 );
               })}
             </div>
+            )}
 
             {/* Catalog-wide mastery for the selected student */}
             <div className="mt-6 border-t border-navy-50 pt-5">
@@ -515,6 +932,87 @@ export default function Skills() {
             </div>
           </div>
 
+          {/* P4: parent approval queue, above tree/list ------------------- */}
+          {selectedStudentObj && (
+            <div className="mt-6">
+              <RecommendationsQueue
+                student={selectedStudentObj}
+                skills={skills}
+                onDecided={reloadStudentSkills}
+              />
+            </div>
+          )}
+
+          {view === 'tree' ? (
+            <div className="mt-8">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2 className="section-title">Choose a subject path</h2>
+                  <p className="mt-1 text-sm text-navy-600">
+                    {selectedStudentName ? `${selectedStudentName}'s` : 'Your student\'s'}{' '}
+                    {studentGradeBand} subjects first — every subject is available.
+                    Progress shows mastered skills in {studentGradeBand}, plus overall.
+                  </p>
+                </div>
+                <label className="label">
+                  All subjects
+                  <select
+                    value={treeSubject}
+                    onChange={(e) => setTreeSubject(e.target.value as Subject)}
+                    className="input w-auto min-w-[210px] rounded-full font-semibold"
+                  >
+                    <optgroup label={`${studentGradeBand} subjects`}>
+                      {gradeSubjects.map((subject) => (
+                        <option key={subject} value={subject}>
+                          {SUBJECT_META[subject].emoji} {subject}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="All other subjects">
+                      {otherSubjects.map((subject) => (
+                        <option key={subject} value={subject}>
+                          {SUBJECT_META[subject].emoji} {subject}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {(gradeSubjects.includes(treeSubject)
+                  ? gradeSubjects
+                  : [treeSubject, ...gradeSubjects]
+                ).map(renderSubjectProgressCard)}
+              </div>
+
+              {otherSubjects.length > 0 && (
+                <details className="group mt-4">
+                  <summary className="cursor-pointer list-none text-sm font-bold text-gold-700 transition-colors hover:text-gold-600 [&::-webkit-details-marker]:hidden">
+                    More subjects ({otherSubjects.length})
+                    <span className="ml-1 inline-block transition-transform group-open:rotate-90" aria-hidden="true">›</span>
+                  </summary>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {otherSubjects
+                      .filter((subject) => subject !== treeSubject)
+                      .map(renderSubjectProgressCard)}
+                  </div>
+                </details>
+              )}
+
+              <SkillTree
+                key={`${selectedStudent}-${treeSubject}`}
+                subject={treeSubject}
+                subjectSkills={treeSkills}
+                skillById={skillById}
+                levelFor={levelFor}
+                studentGradeBand={studentGradeBand}
+                savingId={savingId}
+                onSelectLevel={setLevel}
+              />
+            </div>
+          ) : (
+            <>
           {/* Results summary ---------------------------------------------- */}
           <p className="mt-6 text-sm text-navy-500" role="status">
             Showing{' '}
@@ -681,6 +1179,9 @@ export default function Skills() {
                 Show more skills ({filteredSkills.length - shownSkills.length} remaining)
               </button>
             </div>
+          )}
+
+            </>
           )}
 
           <p className="mx-auto mt-8 max-w-xl text-center text-sm leading-relaxed text-navy-500">

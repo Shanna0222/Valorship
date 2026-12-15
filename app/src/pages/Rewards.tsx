@@ -5,6 +5,18 @@ import { useStudents } from '../lib/useStudents';
 import { usePortal } from '../context/PortalContext';
 import { COIN_AWARDS, spendCoins } from '../lib/rewards';
 import SetupNotice from '../components/SetupNotice';
+import { BadgeShelf } from '../components/BadgeShelf';
+import {
+  cancelRedemption,
+  createCustomReward,
+  deleteCustomReward,
+  fetchCustomRewards,
+  fetchRedemptions,
+  fulfillRedemption,
+  redeemCustomReward,
+  setBadgesEnabled,
+  updateCustomReward,
+} from '../lib/customRewards';
 import AvatarScene, { type EquippedMap } from '../components/rewards/AvatarScene';
 import GarageScene from '../components/rewards/GarageScene';
 import { BeatPlayer, coinChime, revEngine, type BeatKind } from '../components/rewards/audio';
@@ -21,8 +33,10 @@ import {
 } from '../components/ui';
 import type {
   CoinLedgerEntry,
+  CustomReward,
   RewardItem,
   RewardRarity,
+  RewardRedemption,
   RewardWorld,
   StudentLoadout,
   StudentUnlock,
@@ -85,6 +99,25 @@ export default function Rewards() {
   const [musicOn, setMusicOn] = useState(false);
   const playerRef = useRef<BeatPlayer | null>(null);
   const revTimer = useRef<number | null>(null);
+  // Badges + parent custom rewards (P8). Kept separate from the shop error
+  // state so a missing schema-v2 never blocks the Reward Worlds.
+  const [customRewards, setCustomRewards] = useState<CustomReward[]>([]);
+  const [redemptions, setRedemptions] = useState<RewardRedemption[]>([]);
+  const [customUnavailable, setCustomUnavailable] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [customNotice, setCustomNotice] = useState<string | null>(null);
+  const [busyReward, setBusyReward] = useState<string | null>(null);
+  const [busyRedemption, setBusyRedemption] = useState<string | null>(null);
+  const [badgesBusy, setBadgesBusy] = useState(false);
+  const [badgesError, setBadgesError] = useState<string | null>(null);
+  const [badgesNotice, setBadgesNotice] = useState<string | null>(null);
+  const [rewardForm, setRewardForm] = useState({
+    name: '',
+    description: '',
+    cost: '50',
+    scope: 'all', // 'all' or a student id
+  });
+  const [editingRewardId, setEditingRewardId] = useState<string | null>(null);
 
   const student = students.find((s) => s.id === selectedStudent);
   const world: RewardWorld = student?.reward_world ?? 'avatar';
@@ -135,6 +168,27 @@ export default function Rewards() {
     reloadStudentRewards();
   }, [reloadStudentRewards]);
 
+  const reloadCustomRewards = useCallback(async () => {
+    if (!user) return;
+    const [rewardsRes, redemptionsRes] = await Promise.all([
+      fetchCustomRewards(user.id),
+      fetchRedemptions(user.id),
+    ]);
+    setCustomRewards(rewardsRes.rewards);
+    setRedemptions(redemptionsRes.redemptions);
+    setCustomUnavailable(rewardsRes.unavailable || redemptionsRes.unavailable);
+    // Only surface load errors that are not the friendly pre-schema state;
+    // the section itself explains the schema-v2 setup step.
+    const loadError = rewardsRes.error ?? redemptionsRes.error;
+    if (loadError && !rewardsRes.unavailable && !redemptionsRes.unavailable) {
+      setCustomError(loadError);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    reloadCustomRewards();
+  }, [reloadCustomRewards]);
+
   const stopAllSound = useCallback(() => {
     playerRef.current?.stop();
     setDancing(false);
@@ -166,6 +220,17 @@ export default function Rewards() {
 
   const categories = world === 'avatar' ? AVATAR_CATEGORIES : GARAGE_CATEGORIES;
   const worldItems = items.filter((i) => i.world === world);
+
+  // Custom rewards this student can redeem right now.
+  const redeemableRewards = customRewards.filter(
+    (reward) => reward.active && (!reward.student_id || reward.student_id === student?.id),
+  );
+  const pendingRedemptions = redemptions.filter((r) => r.status === 'pending');
+  const studentRedemptions = redemptions.filter((r) => r.student_id === student?.id);
+  const studentName = (studentId: string) => {
+    const match = students.find((s) => s.id === studentId);
+    return match ? `${match.first_name} ${match.last_name}` : 'Student';
+  };
 
   if (!configured) return <SetupNotice />;
 
@@ -221,6 +286,179 @@ export default function Rewards() {
     await saveLoadout({ ...loadout, [item.category]: item.id });
     await Promise.all([reloadStudentRewards(), reloadStudents()]);
     setBusyItem(null);
+  }
+
+  /* Badges toggle + custom rewards (P8) ---------------------------------- */
+
+  async function handleToggleBadges() {
+    if (!student || badgesBusy) return;
+    const next = student.badges_enabled === false;
+    setBadgesBusy(true);
+    setBadgesError(null);
+    setBadgesNotice(null);
+    const { error: err } = await setBadgesEnabled(student.id, next);
+    setBadgesBusy(false);
+    if (err) {
+      setBadgesError(err);
+      return;
+    }
+    setBadgesNotice(
+      next
+        ? `Badges are back on for ${student.first_name}.`
+        : `Badges are off for ${student.first_name}. Earned badges are kept safe.`,
+    );
+    await reloadStudents();
+  }
+
+  function resetRewardForm() {
+    setRewardForm({ name: '', description: '', cost: '50', scope: 'all' });
+    setEditingRewardId(null);
+  }
+
+  async function handleSaveCustomReward() {
+    if (!user || busyReward) return;
+    if (!rewardForm.cost.trim()) {
+      setCustomError('Enter a coin cost (0 makes it free).');
+      return;
+    }
+    const input = {
+      studentId: rewardForm.scope === 'all' ? null : rewardForm.scope,
+      name: rewardForm.name,
+      description: rewardForm.description || null,
+      cost: Number(rewardForm.cost),
+    };
+    setBusyReward(editingRewardId ?? 'new');
+    setCustomError(null);
+    setCustomNotice(null);
+    const result = editingRewardId
+      ? await updateCustomReward(editingRewardId, input)
+      : await createCustomReward(user.id, input);
+    setBusyReward(null);
+    if (result.error || !result.reward) {
+      setCustomError(result.error ?? 'Could not save that reward.');
+      return;
+    }
+    setCustomNotice(
+      editingRewardId
+        ? `“${result.reward.name}” updated.`
+        : `“${result.reward.name}” is ready to redeem for ${result.reward.cost} Valor Coins.`,
+    );
+    resetRewardForm();
+    await reloadCustomRewards();
+  }
+
+  function startEditCustomReward(reward: CustomReward) {
+    setEditingRewardId(reward.id);
+    setRewardForm({
+      name: reward.name,
+      description: reward.description ?? '',
+      cost: String(reward.cost),
+      scope: reward.student_id ?? 'all',
+    });
+    setCustomError(null);
+    setCustomNotice(null);
+  }
+
+  async function handleToggleCustomRewardActive(reward: CustomReward) {
+    if (busyReward) return;
+    setBusyReward(reward.id);
+    setCustomError(null);
+    setCustomNotice(null);
+    const { error: err } = await updateCustomReward(reward.id, { active: !reward.active });
+    setBusyReward(null);
+    if (err) {
+      setCustomError(err);
+      return;
+    }
+    setCustomNotice(
+      reward.active ? `“${reward.name}” paused.` : `“${reward.name}” is available again.`,
+    );
+    await reloadCustomRewards();
+  }
+
+  async function handleDeleteCustomReward(reward: CustomReward) {
+    if (busyReward) return;
+    if (pendingRedemptions.some((r) => r.custom_reward_id === reward.id)) {
+      setCustomError(
+        `“${reward.name}” has a redemption waiting — fulfill or cancel it before deleting.`,
+      );
+      return;
+    }
+    const ok = window.confirm(
+      `Delete “${reward.name}” for good? Its redemption history will be deleted too. ` +
+        'Pausing keeps the history and can be undone.',
+    );
+    if (!ok) return;
+    setBusyReward(reward.id);
+    setCustomError(null);
+    setCustomNotice(null);
+    const { error: err } = await deleteCustomReward(reward.id);
+    setBusyReward(null);
+    if (err) {
+      setCustomError(err);
+      return;
+    }
+    if (editingRewardId === reward.id) resetRewardForm();
+    setCustomNotice(`“${reward.name}” deleted.`);
+    await reloadCustomRewards();
+  }
+
+  async function handleRedeemCustomReward(reward: CustomReward) {
+    if (!user || !student || busyReward) return;
+    setBusyReward(reward.id);
+    setCustomError(null);
+    setCustomNotice(null);
+    const result = await redeemCustomReward(user.id, student, reward);
+    setBusyReward(null);
+    if (result.error || !result.redemption) {
+      setCustomError(result.error ?? 'Could not redeem that reward.');
+      await reloadStudents();
+      return;
+    }
+    setCustomNotice(
+      `🎉 ${student.first_name} redeemed “${reward.name}” for ${reward.cost} Valor Coins! ` +
+        'A parent just needs to make it happen.',
+    );
+    await Promise.all([reloadCustomRewards(), reloadStudents(), reloadStudentRewards()]);
+  }
+
+  async function handleFulfillRedemption(redemption: RewardRedemption) {
+    if (busyRedemption) return;
+    setBusyRedemption(redemption.id);
+    setCustomError(null);
+    setCustomNotice(null);
+    const { error: err } = await fulfillRedemption(redemption.id);
+    setBusyRedemption(null);
+    if (err) {
+      setCustomError(err);
+      return;
+    }
+    setCustomNotice(
+      `“${redemption.reward_name}” marked done for ${studentName(redemption.student_id)}.`,
+    );
+    await reloadCustomRewards();
+  }
+
+  async function handleCancelRedemption(redemption: RewardRedemption) {
+    if (!user || busyRedemption) return;
+    const ok = window.confirm(
+      `Cancel “${redemption.reward_name}” and refund ${redemption.cost} Valor Coins ` +
+        `to ${studentName(redemption.student_id)}?`,
+    );
+    if (!ok) return;
+    setBusyRedemption(redemption.id);
+    setCustomError(null);
+    setCustomNotice(null);
+    const result = await cancelRedemption(user.id, redemption);
+    setBusyRedemption(null);
+    if (result.error) {
+      setCustomError(result.error);
+    } else {
+      setCustomNotice(
+        `“${redemption.reward_name}” cancelled — ${redemption.cost} Valor Coins refunded.`,
+      );
+    }
+    await Promise.all([reloadCustomRewards(), reloadStudents(), reloadStudentRewards()]);
   }
 
   function toggleDance() {
@@ -281,17 +519,6 @@ export default function Rewards() {
           >
             Reward Worlds are per child — add a student profile, pick their world, and
             start earning Valor Coins.
-          </EmptyState>
-        </div>
-      ) : items.length === 0 ? (
-        <div className="card animate-fade-up mt-8">
-          <EmptyState icon={<IconRewards className="h-8 w-8" />} title="Reward catalog not loaded yet">
-            Run{' '}
-            <code className="rounded bg-navy-50 px-1.5 py-0.5 font-mono text-[13px] text-navy-800">
-              supabase/schema-rewards.sql
-            </code>{' '}
-            in your Supabase SQL editor — it adds coin balances and seeds the Avatar
-            Studio and Garage shops.
           </EmptyState>
         </div>
       ) : (
@@ -416,7 +643,64 @@ export default function Rewards() {
             </div>
           </section>
 
+          {/* Badges --------------------------------------------------------- */}
+          {student && (
+            <>
+              {!isStudentPortal && badgesError && (
+                <div className="alert-error mt-10">{badgesError}</div>
+              )}
+              {!isStudentPortal && badgesNotice && (
+                <div className="alert-success animate-toast-rise mt-10" role="status">
+                  <IconSparkle className="h-5 w-5 shrink-0" />
+                  {badgesNotice}
+                </div>
+              )}
+              {!isStudentPortal && (
+                <div className={`${badgesError || badgesNotice ? 'mt-4' : 'mt-10'} flex flex-wrap items-center justify-between gap-3`}>
+                  <p className="text-sm font-medium text-navy-500">
+                    Parent control: badges are{' '}
+                    <strong className="text-navy-800">
+                      {student.badges_enabled === false ? 'off' : 'on'}
+                    </strong>{' '}
+                    for {student.first_name}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleToggleBadges}
+                    disabled={badgesBusy}
+                    aria-pressed={student.badges_enabled !== false}
+                    className="btn-ghost btn-sm"
+                  >
+                    {badgesBusy
+                      ? 'Saving…'
+                      : student.badges_enabled === false
+                        ? 'Turn badges on'
+                        : 'Turn badges off'}
+                  </button>
+                </div>
+              )}
+              <div className={!isStudentPortal ? '[&>section]:mt-4' : undefined}>
+                <BadgeShelf
+                  key={`${student.id}:${student.badges_enabled === false ? 'off' : 'on'}`}
+                  student={student}
+                />
+              </div>
+            </>
+          )}
+
           {/* Shop ----------------------------------------------------------- */}
+          {items.length === 0 && (
+            <div className="card animate-fade-up mt-10">
+              <EmptyState icon={<IconRewards className="h-8 w-8" />} title="Reward catalog not loaded yet">
+                Run{' '}
+                <code className="rounded bg-navy-50 px-1.5 py-0.5 font-mono text-[13px] text-navy-800">
+                  supabase/schema-rewards.sql
+                </code>{' '}
+                in your Supabase SQL editor — it adds coin balances and seeds the Avatar
+                Studio and Garage shops. Badges and custom rewards below still work.
+              </EmptyState>
+            </div>
+          )}
           {categories.map((category, ci) => {
             const categoryItems = worldItems.filter((i) => i.category === category);
             if (categoryItems.length === 0) return null;
@@ -495,6 +779,292 @@ export default function Rewards() {
               </section>
             );
           })}
+
+          {/* Custom rewards ------------------------------------------------- */}
+          <section className="animate-fade-up mt-10" aria-label="Custom rewards">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="section-title">🎁 Custom rewards</h2>
+              <span className="text-sm font-medium text-navy-500">
+                {isStudentPortal
+                  ? 'Spend Valor Coins on rewards your parent made for you.'
+                  : 'Rewards you create — students redeem them with Valor Coins.'}
+              </span>
+            </div>
+
+            {customError && <div className="alert-error mt-4">{customError}</div>}
+            {customNotice && (
+              <div className="alert-success animate-toast-rise mt-4" role="status">
+                <IconSparkle className="h-5 w-5 shrink-0" />
+                {customNotice}
+              </div>
+            )}
+
+            {customUnavailable ? (
+              <p className="card mt-4 px-5 py-4 text-sm leading-relaxed text-navy-600">
+                Custom rewards are almost ready — run{' '}
+                <code className="rounded bg-navy-50 px-1.5 py-0.5 font-mono text-[13px] text-navy-800">
+                  supabase/schema-v2.sql
+                </code>{' '}
+                in the Supabase SQL editor, then reload this page.
+              </p>
+            ) : (
+              <>
+                {/* Redeem (parent + student portal) */}
+                {redeemableRewards.length === 0 ? (
+                  <p className="card mt-4 px-5 py-4 text-sm leading-relaxed text-navy-600">
+                    {isStudentPortal
+                      ? 'No custom rewards yet — ask a parent to create one for you!'
+                      : 'No custom rewards for this student yet. Create one below — a movie pick, ' +
+                        'a park trip, choosing dinner — and set its coin cost.'}
+                  </p>
+                ) : (
+                  <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {redeemableRewards.map((reward) => {
+                      const affordable = coins >= reward.cost;
+                      return (
+                        <li key={reward.id} className="card card-hover flex flex-col p-5 ring-1 ring-gold-200">
+                          <div className="flex items-start justify-between gap-2">
+                            <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-100 to-gold-300 text-2xl shadow-soft">
+                              🎁
+                            </span>
+                            <span className="pill bg-gold-50 text-gold-700 ring-gold-200">
+                              {reward.student_id ? `For ${studentName(reward.student_id)}` : 'For everyone'}
+                            </span>
+                          </div>
+                          <h3 className="mt-3 font-display text-lg font-semibold leading-snug tracking-tight text-navy-900">
+                            {reward.name}
+                          </h3>
+                          {reward.description && (
+                            <p className="mt-1 flex-1 text-[13px] leading-relaxed text-navy-600">
+                              {reward.description}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!affordable || busyReward === reward.id}
+                            onClick={() => handleRedeemCustomReward(reward)}
+                            className="btn-primary btn-sm mt-4 w-full"
+                            title={affordable ? `Redeem ${reward.name}` : `Needs ${reward.cost - coins} more Valor Coins`}
+                          >
+                            <ValorCoin className="h-5 w-5" />
+                            {busyReward === reward.id
+                              ? 'Redeeming…'
+                              : affordable
+                                ? `Redeem · ${reward.cost}`
+                                : `${reward.cost} · need ${reward.cost - coins} more`}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                {/* This student's redemptions */}
+                {studentRedemptions.length > 0 && (
+                  <div className="card mt-5 p-5 sm:p-6">
+                    <h3 className="font-display text-lg font-semibold text-navy-900">
+                      {student?.first_name}&rsquo;s redemptions
+                    </h3>
+                    <ul className="mt-3 divide-y divide-navy-50">
+                      {studentRedemptions.slice(0, 6).map((redemption) => (
+                        <li key={redemption.id} className="flex flex-wrap items-center gap-2.5 py-2.5 text-sm">
+                          <span aria-hidden="true">🎁</span>
+                          <span className="min-w-0 flex-1 font-medium text-navy-700">
+                            {redemption.reward_name}
+                            <span className="ml-2 text-xs font-normal text-navy-400">
+                              {new Date(redemption.created_at).toLocaleDateString()} · {redemption.cost} coins
+                            </span>
+                          </span>
+                          {redemption.status === 'pending' && (
+                            <span className="pill bg-amber-50 text-amber-700 ring-amber-200">
+                              ⏳ Waiting for parent
+                            </span>
+                          )}
+                          {redemption.status === 'fulfilled' && (
+                            <span className="pill bg-emerald-50 text-emerald-700 ring-emerald-200">
+                              <IconCheck className="h-3.5 w-3.5" /> Done
+                            </span>
+                          )}
+                          {redemption.status === 'cancelled' && (
+                            <span className="pill bg-navy-50 text-navy-500 ring-navy-200">
+                              Cancelled · refunded
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Parent controls: pending queue + create/manage */}
+                {!isStudentPortal && (
+                  <>
+                    {pendingRedemptions.length > 0 && (
+                      <div className="card mt-5 border-gold-300 p-5 ring-1 ring-gold-200 sm:p-6">
+                        <h3 className="font-display text-lg font-semibold text-navy-900">
+                          ⏳ Waiting on you ({pendingRedemptions.length})
+                        </h3>
+                        <ul className="mt-3 divide-y divide-navy-50">
+                          {pendingRedemptions.map((redemption) => (
+                            <li key={redemption.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-semibold text-navy-800">
+                                  {redemption.reward_name}
+                                </span>
+                                <span className="text-xs text-navy-500">
+                                  {studentName(redemption.student_id)} ·{' '}
+                                  {new Date(redemption.created_at).toLocaleDateString()} ·{' '}
+                                  {redemption.cost} Valor Coins
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={busyRedemption === redemption.id}
+                                onClick={() => handleFulfillRedemption(redemption)}
+                                className="btn-primary btn-sm"
+                              >
+                                <IconCheck className="h-4 w-4" />
+                                {busyRedemption === redemption.id ? 'Saving…' : 'Mark done'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyRedemption === redemption.id}
+                                onClick={() => handleCancelRedemption(redemption)}
+                                className="btn-danger-ghost btn-sm"
+                              >
+                                Cancel &amp; refund
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="card mt-5 p-5 sm:p-6">
+                      <h3 className="font-display text-lg font-semibold text-navy-900">
+                        {editingRewardId ? 'Edit custom reward' : 'Create a custom reward'}
+                      </h3>
+                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <label className="label">
+                          Reward name
+                          <input
+                            value={rewardForm.name}
+                            onChange={(e) => setRewardForm({ ...rewardForm, name: e.target.value })}
+                            placeholder="Pick Friday's movie"
+                            className="input"
+                            maxLength={120}
+                          />
+                        </label>
+                        <label className="label">
+                          Coin cost
+                          <input
+                            value={rewardForm.cost}
+                            onChange={(e) => setRewardForm({ ...rewardForm, cost: e.target.value })}
+                            type="number"
+                            min={0}
+                            step={1}
+                            inputMode="numeric"
+                            className="input"
+                          />
+                        </label>
+                        <label className="label sm:col-span-2">
+                          Description <span className="label-hint">(optional)</span>
+                          <input
+                            value={rewardForm.description}
+                            onChange={(e) => setRewardForm({ ...rewardForm, description: e.target.value })}
+                            placeholder="You choose the movie and the snack!"
+                            className="input"
+                            maxLength={240}
+                          />
+                        </label>
+                        <label className="label">
+                          Who can redeem it?
+                          <select
+                            value={rewardForm.scope}
+                            onChange={(e) => setRewardForm({ ...rewardForm, scope: e.target.value })}
+                            className="input"
+                          >
+                            <option value="all">All students</option>
+                            {students.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                Only {s.first_name} {s.last_name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="flex items-end gap-2.5">
+                          <button
+                            type="button"
+                            onClick={handleSaveCustomReward}
+                            disabled={busyReward !== null || !rewardForm.name.trim()}
+                            className="btn-navy"
+                          >
+                            {busyReward === 'new' || (editingRewardId && busyReward === editingRewardId)
+                              ? 'Saving…'
+                              : editingRewardId
+                                ? 'Save changes'
+                                : 'Create reward'}
+                          </button>
+                          {editingRewardId && (
+                            <button type="button" onClick={resetRewardForm} className="btn-ghost">
+                              Cancel edit
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {customRewards.length > 0 && (
+                        <>
+                          <h4 className="mt-7 text-[11px] font-bold uppercase tracking-[0.16em] text-navy-400">
+                            Manage rewards
+                          </h4>
+                          <ul className="mt-2 divide-y divide-navy-50">
+                            {customRewards.map((reward) => (
+                              <li key={reward.id} className="flex flex-wrap items-center gap-2.5 py-3 text-sm">
+                                <span className="min-w-0 flex-1">
+                                  <span className={`block font-semibold ${reward.active ? 'text-navy-800' : 'text-navy-400 line-through'}`}>
+                                    {reward.name}
+                                  </span>
+                                  <span className="text-xs text-navy-500">
+                                    {reward.cost} Valor Coins ·{' '}
+                                    {reward.student_id ? `only ${studentName(reward.student_id)}` : 'all students'}
+                                    {!reward.active && ' · paused'}
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => startEditCustomReward(reward)}
+                                  className="btn-ghost btn-sm"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyReward === reward.id}
+                                  onClick={() => handleToggleCustomRewardActive(reward)}
+                                  className="btn-ghost btn-sm"
+                                >
+                                  {reward.active ? 'Pause' : 'Resume'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyReward === reward.id}
+                                  onClick={() => handleDeleteCustomReward(reward)}
+                                  className="btn-danger-ghost btn-sm"
+                                >
+                                  Delete
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </section>
 
           {/* Recent coin activity ------------------------------------------- */}
           {ledger.length > 0 && (

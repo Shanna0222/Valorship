@@ -15,6 +15,10 @@ import {
   LoadingState,
 } from '../components/ui';
 import BreakBanner from '../components/BreakBanner';
+import ProgressOverview from '../components/ProgressOverview';
+import { RecommendationsQueue } from '../components/RecommendationsQueue';
+import { BadgeShelf } from '../components/BadgeShelf';
+import type { Skill } from '../lib/types';
 
 interface Stats {
   students: number;
@@ -32,10 +36,14 @@ function greeting(): string {
 
 export default function Dashboard() {
   const { user, configured } = useAuth();
-  const { students, selectedStudent, selectStudent } = useStudents();
+  const { students, selectedStudent, selectStudent, currentStudent } = useStudents();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  // Bumped when a recommendation is decided so the progress overview
+  // (mastered count, pending approvals) refetches.
+  const [progressRefresh, setProgressRefresh] = useState(0);
 
   useEffect(() => {
     if (!supabase || !user) {
@@ -44,15 +52,19 @@ export default function Dashboard() {
     }
     let cancelled = false;
     async function load() {
-      const [attendanceRes, gradesRes, masteredRes] = await Promise.all([
+      const [attendanceRes, gradesRes, masteredRes, skillsRes] = await Promise.all([
         supabase!.from('attendance_records').select('id', { count: 'exact', head: true }),
         supabase!.from('gradebook_entries').select('id', { count: 'exact', head: true }),
         supabase!
           .from('student_skills')
           .select('id', { count: 'exact', head: true })
           .eq('level', 'Mastered'),
+        supabase!.from('skills').select('*').order('sort_order'),
       ]);
       if (cancelled) return;
+      // Skills feed the approval queue + progress overview; a failure here
+      // just leaves them empty rather than breaking the dashboard.
+      setSkills((skillsRes.data as Skill[]) ?? []);
       const firstError =
         attendanceRes.error ?? gradesRes.error ?? masteredRes.error;
       if (firstError) setError(firstError.message);
@@ -178,6 +190,26 @@ export default function Dashboard() {
               </Link>
             ))}
           </div>
+
+          {/* Selected student's progress + approvals ----------------------- */}
+          {currentStudent && (
+            <>
+              <ProgressOverview
+                student={currentStudent}
+                variant="parent"
+                skills={skills}
+                refreshKey={progressRefresh}
+              />
+              <div id="recommendations-queue" className="scroll-mt-24">
+                <RecommendationsQueue
+                  student={currentStudent}
+                  skills={skills}
+                  onDecided={() => setProgressRefresh((n) => n + 1)}
+                />
+              </div>
+              <BadgeShelf student={currentStudent} compact />
+            </>
+          )}
 
           {/* Students ----------------------------------------------------- */}
           <section
