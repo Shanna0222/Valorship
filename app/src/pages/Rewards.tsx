@@ -373,8 +373,13 @@ export default function Rewards() {
           </div>
 
           {/* Scene ---------------------------------------------------------- */}
-          <section className="card animate-fade-up mt-6 overflow-hidden" style={{ animationDelay: '140ms' }}>
-            <div className={world === 'avatar' ? 'mx-auto max-w-[430px] px-4 pt-4' : 'px-2 pt-2 sm:px-6'}>
+          <section
+            className={`card animate-fade-up mx-auto mt-6 w-full overflow-hidden ${
+              world === 'avatar' ? 'max-w-[600px]' : 'max-w-[980px]'
+            }`}
+            style={{ animationDelay: '140ms' }}
+          >
+            <div className="px-3 pt-3 sm:px-4 sm:pt-4">
               {world === 'avatar' ? (
                 <AvatarScene equipped={equipped} dancing={dancing} studentName={student?.first_name ?? 'Student'} />
               ) : (
