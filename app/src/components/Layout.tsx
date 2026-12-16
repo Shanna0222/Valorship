@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import StudentSwitcher from './StudentSwitcher';
 import AskTeacher from './teacher/AskTeacher';
 import { loadVoiceURI } from '../lib/speech';
+import { isCurrentUserAdmin } from '../lib/adminStats';
 import { usePortal } from '../context/PortalContext';
 import { useStudentContext } from '../context/StudentContext';
 import {
@@ -57,11 +58,36 @@ export default function Layout() {
     new URLSearchParams(location.search).get('tab') === 'friday'
       ? ('friday-test' as const)
       : ('lesson' as const);
+  // Tester Statistics is admin-only: the nav item appears only when the
+  // signed-in user is in app_admins, and never in the Student Portal.
+  // Any failure (including the table not existing yet) hides it silently.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) {
+      setIsAdmin(false);
+      return;
+    }
+    isCurrentUserAdmin().then((admin) => {
+      if (!cancelled) setIsAdmin(admin);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   const [pinOpen, setPinOpen] = useState(false);
   const [pin, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
 
-  const NAV = isStudentPortal ? STUDENT_NAV : PARENT_NAV;
+  const NAV = isStudentPortal
+    ? STUDENT_NAV
+    : isAdmin
+      ? [
+          ...PARENT_NAV,
+          { to: '/tester-stats', label: 'Tester Statistics', end: false, Icon: IconReports },
+        ]
+      : PARENT_NAV;
 
   function goStudentPortal() {
     setPortal('student');
