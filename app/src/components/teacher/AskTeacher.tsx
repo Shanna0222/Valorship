@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { IconSpeaker, IconStop, IconTeacher } from '../ui';
 import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import {
@@ -131,16 +132,17 @@ export default function AskTeacher({
   const optionClass =
     'min-h-[60px] rounded-3xl border-2 border-gold-300 bg-gold-50 px-5 py-3.5 text-left text-[17px] font-bold text-navy-900 transition hover:border-gold-500 hover:bg-gold-100 focus:outline-none focus:ring-4 focus:ring-gold-300';
 
-  return (
+  const content = (
     <>
       <button
         type="button"
+        data-testid={variant === 'floating' ? 'ask-teacher-floating' : undefined}
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-label="Ask the Teacher a question"
         className={
           variant === 'floating'
-            ? `no-print fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 inline-flex min-h-[64px] items-center justify-center gap-2 rounded-full border-2 border-white/80 bg-gradient-to-br from-gold-300 to-gold-500 px-6 py-3.5 text-lg font-extrabold text-navy-950 shadow-lift ring-4 ring-navy-950/10 transition hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-gold-300 sm:bottom-6 sm:right-6 sm:px-7 ${pulse ? 'animate-ask-pulse' : ''} ${className}`
+            ? `no-print fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-[60] inline-flex min-h-[64px] items-center justify-center gap-2 rounded-full border-2 border-white/80 bg-gradient-to-br from-gold-300 to-gold-500 px-6 py-3.5 text-lg font-extrabold text-navy-950 shadow-lift ring-4 ring-navy-950/10 transition hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-gold-300 sm:bottom-6 sm:right-6 sm:px-7 ${pulse ? 'animate-ask-pulse' : ''} ${className}`
             : `inline-flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-gradient-to-br from-gold-300 to-gold-500 px-7 py-3.5 text-lg font-bold text-navy-950 shadow-gold transition hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-gold-300 ${className}`
         }
       >
@@ -149,7 +151,7 @@ export default function AskTeacher({
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Ask the Teacher">
+        <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label="Ask the Teacher">
           <button
             type="button"
             aria-label="Close Ask the Teacher"
@@ -345,4 +347,10 @@ export default function AskTeacher({
       )}
     </>
   );
+
+  // Floating variant renders through a portal straight onto <body> so no
+  // ancestor transform/filter/overflow/stacking context in the page layout
+  // can trap, clip, or bury the fixed button — it is always in the DOM and
+  // always pinned to the viewport corner.
+  return variant === 'floating' ? createPortal(content, document.body) : content;
 }
