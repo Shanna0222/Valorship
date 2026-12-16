@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import DrawingBoard from './DrawingBoard';
+import LessonVisual from './LessonVisual';
 import AskTeacher from './AskTeacher';
 import SavedIndicator from './SavedIndicator';
 import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
@@ -724,6 +725,12 @@ export default function FridayTest({
                 style={{ width: `${((qIndex + (submitted ? 1 : 0)) / questions.length) * 100}%` }}
               />
             </div>
+
+            {current.visual && (
+              <div className="mt-6">
+                <LessonVisual visual={current.visual} />
+              </div>
+            )}
 
             {current.passage && (
               <div className="mt-6 rounded-3xl border border-gold-200 bg-cream-50 px-5 py-4">
