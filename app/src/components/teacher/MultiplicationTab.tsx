@@ -283,30 +283,6 @@ export default function MultiplicationTab({
     setFeedback(null);
   }
 
-  // Floating Ask-the-Teacher context: the live practice fact while
-  // practicing, otherwise the fact selected on the table.
-  const askA = practicing && current ? current.a : selected.row;
-  const askB = practicing && current ? current.b : selected.col;
-  const askContext = {
-    parentId: userId,
-    studentId,
-    studentName,
-    skill: evidenceSkill,
-    lesson: evidenceSkill ? generateLesson(evidenceSkill, studentName) : null,
-    question: {
-      id: `mult-${askA}x${askB}`,
-      prompt: `What is ${askA} × ${askB}?`,
-      kind: 'number',
-      answer: String(askA * askB),
-      numericAnswer: askA * askB,
-      hint: `Skip-count by ${askB}, ${askA} times — or draw ${askA} groups of ${askB}.`,
-      explanation: `${askA} × ${askB} means ${askA} groups of ${askB}.`,
-    } satisfies PracticeQuestion,
-    mode: 'multiplication' as const,
-    attempts: practicing ? attempts : 0,
-    completed: practicing ? questionCompleted : finished,
-  };
-
   const cellClass = (row: number, col: number) => {
     const isSelected = selected.row === row && selected.col === col;
     const inCross = selected.row === row || selected.col === col;
@@ -670,8 +646,7 @@ export default function MultiplicationTab({
         )}
       </section>
 
-      {/* Always-visible Ask the Teacher for this tab */}
-      <AskTeacher variant="floating" voiceURI={voiceURI} context={askContext} />
+      {/* Floating Ask the Teacher lives in Layout (always visible here). */}
     </div>
   );
 }
