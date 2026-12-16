@@ -412,6 +412,9 @@ export function explainAnotherWay(ctx: AskContext): HelpAnswer {
   } else if (ctx.skill) {
     lines.push(`Today's skill is “${ctx.skill.name}.” ${ctx.skill.teaching_objective ?? ''}`.trim());
     lines.push('Break it into tiny pieces: what do you already know, and what is the very first small step?');
+  } else {
+    lines.push(`Hi ${ctx.studentName}! Pick a lesson or a question, then tap Ask the Teacher and I will explain it another way, show an example, or give you a hint.`);
+    lines.push('You can also type your own question below — no question is too small.');
   }
   if (ctx.completed && ctx.question) {
     lines.push(`Full explanation: the answer is ${ctx.question.answer}${ctx.question.unit ? ` ${ctx.question.unit}` : ''}. ${ctx.question.explanation}`);
