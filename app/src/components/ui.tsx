@@ -3,39 +3,18 @@ import { Link } from 'react-router-dom';
 
 /* ---------------------------------------------------------------------------
    Shared Valorship UI: brand mark, icons, page headers, empty states.
-   Inline SVG only — no external images, no icon packages.
+   Brand mark is the approved 2026 Valorship logo (public/valorship-logo-2026.png);
+   other icons are inline SVG — no icon packages.
 --------------------------------------------------------------------------- */
 
 export function ShieldMark({ className = 'h-11 w-11' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 48 48" className={className} role="img" aria-label="Valorship shield">
-      <defs>
-        <linearGradient id="valor-gold" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#f6ead0" />
-          <stop offset="0.45" stopColor="#e0b968" />
-          <stop offset="1" stopColor="#a8741a" />
-        </linearGradient>
-        <linearGradient id="valor-navy" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#183154" />
-          <stop offset="1" stopColor="#060f22" />
-        </linearGradient>
-      </defs>
-      <path
-        fill="url(#valor-navy)"
-        stroke="url(#valor-gold)"
-        strokeWidth="1.6"
-        d="M24 2.5 41.5 8v14c0 10.8-7.3 19.2-17.5 23.5C13.8 41.2 6.5 32.8 6.5 22V8Z"
-      />
-      <path
-        fill="none"
-        stroke="url(#valor-gold)"
-        strokeWidth="1"
-        opacity="0.65"
-        d="M24 6.8 37.5 11v11c0 8.5-5.5 15.3-13.5 19.2C16 37.3 10.5 30.5 10.5 22V11Z"
-      />
-      <path fill="url(#valor-gold)" d="M16.4 14.5h5.4l3.3 11.8 3.3-11.8h5.4l-6.4 17.4h-4.6Z" />
-      <circle cx="24" cy="10.6" r="1.15" fill="#ecd39c" />
-    </svg>
+    <img
+      src="/valorship-logo-2026.png"
+      alt="Valorship logo"
+      className={`${className} object-contain`}
+      draggable={false}
+    />
   );
 }
 
