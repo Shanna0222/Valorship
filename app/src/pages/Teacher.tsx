@@ -14,9 +14,12 @@ import SavedIndicator from '../components/teacher/SavedIndicator';
 import {
   autosaveKey,
   clearAutosave,
+  listAutosaveKeys,
   loadAutosave,
   pruneExpiredAutosaves,
   saveAutosave,
+  saveAutosaveDetailed,
+  type AutosaveStatus,
 } from '../lib/autosave';
 import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
 import { DrawingGallery } from '../components/AnswerDrawings';
@@ -114,6 +117,16 @@ interface WorkbookSave {
   /** Drawing selected for the current question + drawings already sent. */
   currentDrawing?: SelectedDrawing;
   sentDrawings?: AnswerDrawing[];
+}
+
+/** Lesson progress snapshot: where she left off, guided answers, done state. */
+interface LessonSave {
+  skillId: string;
+  subject: Subject;
+  guidedState: Record<number, 'hint' | 'answer'>;
+  status: 'in-progress' | 'done';
+  scrollY: number;
+  updatedAt: string;
 }
 
 const SUBJECT_DOTS: Record<Subject, string> = Object.fromEntries(
@@ -287,10 +300,16 @@ export default function Teacher() {
   // Autosave guards: which student+skill the live practice session belongs
   // to (so a student switch never saves one child's answers under another),
   // and which student we have already restore-checked on this mount.
-  const [sessionOwner, setSessionOwner] = useState<{ studentId: string; skillId: string } | null>(null);
+  const [sessionOwner, setSessionOwner] = useState<{ studentId: string; skillId: string; subject: Subject } | null>(null);
   const restoredForRef = useRef<string | null>(null);
   const [guidedLoadedFor, setGuidedLoadedFor] = useState<string | null>(null);
+  const [lessonStatus, setLessonStatus] = useState<'in-progress' | 'done'>('in-progress');
+  const [lessonRestored, setLessonRestored] = useState(false);
+  const lessonRestoredForRef = useRef<string | null>(null);
+  const scrollRestoredRef = useRef<string | null>(null);
   const [restoredSession, setRestoredSession] = useState(false);
+  // Truthful save state: 'Saved ✓' shows only after a verified write.
+  const [saveStatus, setSaveStatus] = useState<AutosaveStatus>('saved');
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const answerInputRef = useRef<HTMLInputElement>(null);
 
@@ -457,27 +476,119 @@ export default function Teacher() {
     [activeSkill, studentName],
   );
 
-  // Lesson guided practice ("Guided practice") autosaves per
-  // student+skill, so revealed hints/answers survive a refresh too.
+  // Lesson progress autosaves per student+skill: guided hint/answer
+  // reveals, in-progress vs done, and scroll position. Before Dec 16
+  // only guided reveals saved and reopening defaulted to Math queue[0],
+  // so the lesson Rhea was on (Social Studies map) simply vanished.
   useEffect(() => {
     if (!selectedStudent || !activeSkill) return;
-    const key = autosaveKey('guided', selectedStudent, activeSkill.id);
+    const key = autosaveKey('lesson', selectedStudent, activeSkill.id);
     setGuidedLoadedFor(key);
-    setGuidedState(loadAutosave<Record<number, 'hint' | 'answer'>>(key) ?? {});
+    const save = loadAutosave<LessonSave>(key);
+    // Legacy guided-only saves from before lesson progress existed.
+    const legacy = loadAutosave<Record<number, 'hint' | 'answer'>>(
+      autosaveKey('guided', selectedStudent, activeSkill.id),
+    );
+    setGuidedState(save?.guidedState ?? legacy ?? {});
+    setLessonStatus(save?.status ?? 'in-progress');
+    // Restore scroll once per skill per mount, only in lesson phase.
+    if (save && save.scrollY > 200 && scrollRestoredRef.current !== key) {
+      scrollRestoredRef.current = key;
+      window.setTimeout(() => window.scrollTo({ top: save.scrollY }), 350);
+    }
   }, [selectedStudent, activeSkill?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Persist lesson progress on every guided change / status change, and
+  // remember this as the student's current lesson for reopen-restore.
   useEffect(() => {
-    if (!selectedStudent || !activeSkill) return;
-    const key = autosaveKey('guided', selectedStudent, activeSkill.id);
-    // Never overwrite a saved state with the empty pre-restore state.
+    if (!selectedStudent || !activeSkill || phase !== 'lesson') return;
+    const key = autosaveKey('lesson', selectedStudent, activeSkill.id);
+    if (guidedLoadedFor !== key) return; // never overwrite pre-restore
+    const existing = loadAutosave<LessonSave>(key);
+    const save: LessonSave = {
+      skillId: activeSkill.id,
+      subject: activeSkill.subject,
+      guidedState,
+      status: lessonStatus,
+      scrollY: existing?.scrollY ?? 0,
+      updatedAt: new Date().toISOString(),
+    };
+    setSaveStatus(saveAutosaveDetailed(key, save));
+    saveAutosave(autosaveKey('lesson-last', selectedStudent), activeSkill.id);
+    if (Object.keys(guidedState).length > 0) {
+      saveAutosave(autosaveKey('guided', selectedStudent, activeSkill.id), guidedState);
+    }
+  }, [guidedState, lessonStatus, guidedLoadedFor, selectedStudent, activeSkill, phase]);
+
+  // Save scroll position (throttled) while reading the lesson.
+  useEffect(() => {
+    if (!selectedStudent || !activeSkill || phase !== 'lesson') return;
+    const key = autosaveKey('lesson', selectedStudent, activeSkill.id);
     if (guidedLoadedFor !== key) return;
-    if (Object.keys(guidedState).length === 0) clearAutosave(key);
-    else saveAutosave(key, guidedState);
-  }, [guidedState, guidedLoadedFor, selectedStudent, activeSkill?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    let timer: number | null = null;
+    const onScroll = () => {
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        const existing = loadAutosave<LessonSave>(key);
+        if (!existing) return;
+        saveAutosave(key, { ...existing, scrollY: window.scrollY });
+      }, 400);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [selectedStudent, activeSkill, phase, guidedLoadedFor]);
+
+  // Reopen-restore: put her back on the lesson she left, unless a
+  // workbook practice session is waiting (that restore wins) or an
+  // explicit ?skill= deep link says otherwise.
+  useEffect(() => {
+    if (!selectedStudent || skills.length === 0) return;
+    if (lessonRestoredForRef.current === selectedStudent) return;
+    lessonRestoredForRef.current = selectedStudent;
+    if (searchParams.get('skill')) return;
+    if (listAutosaveKeys('workbook', selectedStudent).length > 0) return;
+    const lastSkillId = loadAutosave<string>(
+      autosaveKey('lesson-last', selectedStudent),
+    );
+    if (!lastSkillId) return;
+    const save = loadAutosave<LessonSave>(
+      autosaveKey('lesson', selectedStudent, lastSkillId),
+    );
+    const skill = skillById.get(lastSkillId);
+    if (!save || !skill) return;
+    setSubject(skill.subject);
+    setPickedSkillId(skill.id);
+    setLessonRestored(true);
+    // skillById/searchParams stable enough; ref guards re-runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedStudent, skills.length]);
+
+  function markLessonDone() {
+    setLessonStatus('done');
+    // Write immediately: starting practice flips phase in the same batch,
+    // so the persist effect (lesson-phase only) would never see 'done'.
+    if (selectedStudent && activeSkill) {
+      const key = autosaveKey('lesson', selectedStudent, activeSkill.id);
+      const existing = loadAutosave<LessonSave>(key);
+      saveAutosave(key, {
+        skillId: activeSkill.id,
+        subject: activeSkill.subject,
+        guidedState,
+        status: 'done',
+        scrollY: existing?.scrollY ?? 0,
+        updatedAt: new Date().toISOString(),
+      } satisfies LessonSave);
+      saveAutosave(autosaveKey('lesson-last', selectedStudent), activeSkill.id);
+    }
+  }
 
   /** Put a saved workbook session back on screen exactly as it was left. */
   function applyWorkbookSave(save: WorkbookSave) {
-    setSessionOwner({ studentId: selectedStudent ?? '', skillId: save.skillId });
+    setSessionOwner({ studentId: selectedStudent ?? '', skillId: save.skillId, subject: save.subject });
     setSubject(save.subject);
     setPickedSkillId(save.skillId);
     setQuestions(save.questions);
@@ -510,15 +621,22 @@ export default function Teacher() {
     restoredForRef.current = selectedStudent;
     pruneExpiredAutosaves();
     const lastSkillId = loadAutosave<string>(autosaveKey('workbook-last', selectedStudent));
-    if (!lastSkillId) return;
     const skillParam = searchParams.get('skill');
-    if (skillParam && skillParam !== lastSkillId) return;
-    const save = loadAutosave<WorkbookSave>(
-      autosaveKey('workbook', selectedStudent, lastSkillId),
-    );
-    if (!save || !Array.isArray(save.questions) || save.questions.length === 0) return;
-    if (!skillById.has(save.skillId)) return;
-    applyWorkbookSave(save);
+    if (skillParam && lastSkillId && skillParam !== lastSkillId) return;
+    // Pointer first, then scan every workbook save for this student
+    // (newest first) — a failed pointer write must not orphan answers.
+    const candidateKeys = [
+      ...(lastSkillId ? [autosaveKey('workbook', selectedStudent, lastSkillId)] : []),
+      ...listAutosaveKeys('workbook', selectedStudent),
+    ];
+    for (const key of [...new Set(candidateKeys)]) {
+      const save = loadAutosave<WorkbookSave>(key);
+      if (!save || !Array.isArray(save.questions) || save.questions.length === 0) continue;
+      if (!skillById.has(save.skillId)) continue;
+      if (skillParam && skillParam !== save.skillId) continue;
+      applyWorkbookSave(save);
+      return;
+    }
     // applyWorkbookSave is a local helper; restoredForRef guards re-runs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedStudent, skills.length]);
@@ -526,13 +644,13 @@ export default function Teacher() {
   // Autosave the live workbook session on EVERY change — typing, selecting,
   // submitting, next question — so a refresh never loses an answer.
   useEffect(() => {
-    if (phase !== 'practice' || !selectedStudent || !activeSkill) return;
+    if (phase !== 'practice' || !selectedStudent) return;
     if (questions.length === 0) return;
     const owner = sessionOwner;
-    if (!owner || owner.studentId !== selectedStudent || owner.skillId !== activeSkill.id) return;
+    if (!owner || owner.studentId !== selectedStudent) return;
     const save: WorkbookSave = {
-      skillId: activeSkill.id,
-      subject: activeSkill.subject,
+      skillId: owner.skillId,
+      subject: owner.subject,
       questions,
       qIndex,
       input,
@@ -544,13 +662,19 @@ export default function Teacher() {
       currentDrawing,
       sentDrawings,
     };
-    saveAutosave(autosaveKey('workbook', selectedStudent, activeSkill.id), save);
-    saveAutosave(autosaveKey('workbook-last', selectedStudent), activeSkill.id);
+    const status = saveAutosaveDetailed(
+      autosaveKey('workbook', selectedStudent, owner.skillId),
+      save,
+    );
+    const pointerOk = saveAutosave(
+      autosaveKey('workbook-last', selectedStudent),
+      owner.skillId,
+    );
+    setSaveStatus(status === 'failed' && !pointerOk ? 'failed' : status);
   }, [
     phase,
     sessionOwner,
     selectedStudent,
-    activeSkill,
     questions,
     qIndex,
     input,
@@ -695,7 +819,10 @@ export default function Teacher() {
   }
 
   function startPractice() {
-    if (activeSkill) beginPractice(activeSkill);
+    if (activeSkill) {
+      markLessonDone();
+      beginPractice(activeSkill);
+    }
   }
 
   function beginPractice(skill: Skill, fresh = false) {
@@ -717,7 +844,12 @@ export default function Teacher() {
       const last = loadAutosave<string>(autosaveKey('workbook-last', selectedStudent));
       if (last === skill.id) clearAutosave(autosaveKey('workbook-last', selectedStudent));
     }
-    setSessionOwner({ studentId: selectedStudent ?? '', skillId: skill.id });
+    setSessionOwner({ studentId: selectedStudent ?? '', skillId: skill.id, subject: skill.subject });
+    // Pin the skill on screen: without this, activeSkill is queue[0] and a
+    // queue reshuffle mid-practice (studentSkills reload) silently stopped
+    // autosaving because owner.skillId no longer matched activeSkill.id.
+    setPickedSkillId(skill.id);
+    setSubject(skill.subject);
     setRestoredSession(false);
     setQuestions(generatePracticeSet(skill, PRACTICE_COUNT));
     setQIndex(0);
@@ -1657,6 +1789,24 @@ export default function Teacher() {
                   </div>
 
                   <div className="px-6 py-6 sm:px-8">
+                    <p className="mb-4 flex flex-wrap items-center gap-2 text-sm text-navy-500">
+                      <SavedIndicator status={saveStatus} />
+                      <span
+                        className={`pill ${
+                          lessonStatus === 'done'
+                            ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                            : 'bg-gold-50 text-gold-700 ring-gold-300'
+                        }`}
+                      >
+                        {lessonStatus === 'done' ? '✓ Lesson done' : 'Lesson in progress'}
+                      </span>
+                      {lessonRestored && (
+                        <span>
+                          Welcome back — this is the lesson you left off on, guided
+                          answers kept.
+                        </span>
+                      )}
+                    </p>
                     {lesson && (
                       <>
                         {/* Hook */}
@@ -1912,6 +2062,16 @@ export default function Teacher() {
                           completed: false,
                         }}
                       />
+                      {lessonStatus !== 'done' && (
+                        <button
+                          type="button"
+                          onClick={markLessonDone}
+                          className="btn-navy px-6 py-3.5 text-base"
+                        >
+                          <IconCheck className="h-5 w-5" />
+                          I finished this lesson
+                        </button>
+                      )}
                       <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base">
                         <IconBook className="h-5 w-5" />
                         {hasSavedPractice
@@ -1964,7 +2124,7 @@ export default function Teacher() {
                       {studentName}'s workbook · {activeSkill.name}
                     </p>
                     <span className="flex flex-wrap items-center gap-2">
-                      <SavedIndicator restored={restoredSession} />
+                      <SavedIndicator restored={restoredSession} status={saveStatus} />
                       <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
                         <IconCheck className="h-3.5 w-3.5" />
                         {correctCount} correct
