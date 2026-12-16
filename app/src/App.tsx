@@ -15,6 +15,7 @@ import Reports from './pages/Reports';
 import Rewards from './pages/Rewards';
 import Teacher from './pages/Teacher';
 import StudentHome from './pages/StudentHome';
+import TesterStats from './pages/TesterStats';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, configured } = useAuth();
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="gradebook" element={<ParentOnly><Gradebook /></ParentOnly>} />
         <Route path="skills" element={<ParentOnly><Skills /></ParentOnly>} />
         <Route path="reports" element={<ParentOnly><Reports /></ParentOnly>} />
+        <Route path="tester-stats" element={<ParentOnly><TesterStats /></ParentOnly>} />
         <Route path="teacher" element={<Teacher />} />
         <Route path="rewards" element={<Rewards />} />
       </Route>
