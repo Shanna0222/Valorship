@@ -2221,7 +2221,7 @@ export default function Teacher() {
       {/* Always-visible Ask the Teacher (lesson/practice/results). The
           Multiplication and Friday tabs render their own floating button
           with their current-question context. */}
-      {student && activeSkill && (tab === 'teacher' || (tab === 'friday' && activeBreak && !fridayOverride)) && (
+      {(tab === 'teacher' || (tab === 'friday' && activeBreak && !fridayOverride)) && (
         <AskTeacher variant="floating" voiceURI={voiceURI} context={askContext} />
       )}
     </div>
