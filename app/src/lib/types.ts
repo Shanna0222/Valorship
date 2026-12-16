@@ -387,5 +387,7 @@ export interface PracticeSession {
   total: number;
   correct: number;
   score_pct: number;
+  /** schema-drawings: per-question answers + drawings sent with them. */
+  answers?: unknown;
   created_at: string;
 }
