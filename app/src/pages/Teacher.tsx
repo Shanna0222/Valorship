@@ -1749,9 +1749,12 @@ export default function Teacher() {
                             ))}
                         </ol>
 
-                        {/* Visual model */}
+                        {/* Visual model — picture example */}
                         {lesson.visual && (
                           <div className="mt-6">
+                            <h3 className="mb-3 font-display text-xl font-semibold text-navy-900">
+                              👀 Look at the picture
+                            </h3>
                             <LessonVisual visual={lesson.visual} />
                           </div>
                         )}
@@ -1985,6 +1988,12 @@ export default function Teacher() {
                       />
                     </div>
                   </div>
+
+                  {currentQuestion.visual && (
+                    <div className="mt-6">
+                      <LessonVisual visual={currentQuestion.visual} />
+                    </div>
+                  )}
 
                   {currentQuestion.passage && (
                     <div className="mt-6 rounded-3xl border border-gold-200 bg-cream-50 px-5 py-4">
