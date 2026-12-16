@@ -133,11 +133,22 @@ const MALE_NAMES = [
 
 export type VoiceGender = 'female' | 'male' | 'unknown';
 
-/** Best-effort gender of a device voice, from its name. */
+/* Chrome OS / Android Google voices hide gender in speaker codes:
+   en-us-x-tpd, en-us-x-iol and en-us-x-iom are male; en-us-x-tpc,
+   en-us-x-tpf, en-us-x-sfg, en-us-x-iob and en-us-x-iog are female.
+   en-gb-x-rjs is male, en-gb-x-fis is female. Without these, a male
+   style on a Chromebook falls back to pitch-lowering a female voice,
+   which sounds staticky. */
+const MALE_VOICE_CODES = ['x-tpd', 'x-iol', 'x-iom', 'x-rjs', '#male'];
+const FEMALE_VOICE_CODES = ['x-tpc', 'x-tpf', 'x-sfg', 'x-iob', 'x-iog', 'x-fis', '#female'];
+
+/** Best-effort gender of a device voice, from its name and voice URI. */
 export function voiceGender(voice: SpeechSynthesisVoice): VoiceGender {
-  const name = voice.name.toLowerCase();
-  if (name.includes('female') || name.includes('woman')) return 'female';
-  if (name.includes('male') || name.includes(' man')) return 'male';
+  const name = `${voice.name} ${voice.voiceURI}`.toLowerCase();
+  if (name.includes('#female') || name.includes('female') || name.includes('woman')) return 'female';
+  if (name.includes('#male') || name.includes('male') || name.includes(' man')) return 'male';
+  if (MALE_VOICE_CODES.some((code) => name.includes(code))) return 'male';
+  if (FEMALE_VOICE_CODES.some((code) => name.includes(code))) return 'female';
   if (FEMALE_NAMES.some((female) => name.includes(female))) return 'female';
   if (MALE_NAMES.some((male) => name.includes(male))) return 'male';
   return 'unknown';
@@ -161,6 +172,8 @@ function qualityScore(voice: SpeechSynthesisVoice): number {
   if (voice.lang.toLowerCase() === 'en-us') score += 12;
   else if (voice.lang.toLowerCase().startsWith('en')) score += 6;
   if (name.includes('natural') || name.includes('neural') || name.includes('premium')) score += 10;
+  // eSpeak voices are very low quality and sound staticky; use only as a last resort.
+  if (name.includes('espeak')) score -= 50;
   if (voice.default) score += 4;
   return score;
 }
@@ -207,7 +220,7 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     gender: 'male',
     pitch: 0.95,
     rate: 0.93,
-    fallbackPitch: 0.78,
+    fallbackPitch: 0.86,
   },
   {
     id: 'profile:male-deep',
@@ -215,7 +228,7 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     gender: 'male',
     pitch: 0.82,
     rate: 0.92,
-    fallbackPitch: 0.68,
+    fallbackPitch: 0.76,
   },
   {
     id: 'profile:clear-steady',
