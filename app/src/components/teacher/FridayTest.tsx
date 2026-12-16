@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import DrawingBoard from './DrawingBoard';
 import AskTeacher from './AskTeacher';
+import SavedIndicator from './SavedIndicator';
+import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
 import { generateLesson } from '../../lib/lessons';
 import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
@@ -44,6 +46,18 @@ interface WeekSkill {
 }
 
 type Phase = 'overview' | 'test' | 'results';
+
+/** In-progress Friday Test snapshot (autosaved on every change). */
+interface FridaySave {
+  /** Monday of the test week (yyyy-mm-dd); a save from another week is stale. */
+  weekOf: string;
+  questions: TestQuestion[];
+  qIndex: number;
+  input: string;
+  selectedChoice: string | null;
+  answers: string[];
+  submitted: boolean;
+}
 
 const COMPLETION_COINS = 15;
 
@@ -98,6 +112,10 @@ export default function FridayTest({
   const [advancementNote, setAdvancementNote] = useState<string | null>(null);
   const finishedRef = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
+  // Autosave guards: session owner (student switch must never cross-save)
+  // and whether this mount restored a saved test.
+  const [sessionOwner, setSessionOwner] = useState<string | null>(null);
+  const [restoredSession, setRestoredSession] = useState(false);
 
   const monday = useMemo(() => mondayOfThisWeek(), []);
   const isFriday = new Date().getDay() === 5;
@@ -135,6 +153,61 @@ export default function FridayTest({
   }, [loadWeek]);
 
   useEffect(() => () => stopSpeaking(), []);
+
+  const weekKey = monday.toISOString().slice(0, 10);
+
+  // Restore after refresh / tab switch / student switch: reopen this
+  // student's in-progress test exactly where she left off. A save from a
+  // previous week is stale and cleared. Restoring reveals nothing about
+  // correctness — submitted answers stay locked, same as before refresh.
+  useEffect(() => {
+    setSessionOwner(null);
+    setRestoredSession(false);
+    setPhase('overview');
+    setQuestions([]);
+    finishedRef.current = false;
+    const save = loadAutosave<FridaySave>(autosaveKey('friday', student.id));
+    if (!save) return;
+    if (
+      save.weekOf !== weekKey ||
+      !Array.isArray(save.questions) ||
+      save.questions.length === 0
+    ) {
+      clearAutosave(autosaveKey('friday', student.id));
+      return;
+    }
+    setSessionOwner(student.id);
+    setQuestions(save.questions);
+    setAnswers(save.answers);
+    setQIndex(Math.min(save.qIndex, save.questions.length - 1));
+    setInput(save.input);
+    setSelectedChoice(save.selectedChoice);
+    setSubmitted(save.submitted);
+    setSaveNote(null);
+    setGradesPosted(null);
+    setAdvancementNote(null);
+    setRestoredSession(true);
+    setPhase('test');
+    // weekKey is stable for the mount's week.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [student.id]);
+
+  // Autosave on EVERY change — typing, selecting, submitting, next question.
+  useEffect(() => {
+    if (phase !== 'test' || questions.length === 0) return;
+    if (sessionOwner !== student.id) return;
+    const save: FridaySave = {
+      weekOf: weekKey,
+      questions,
+      qIndex,
+      input,
+      selectedChoice,
+      answers,
+      submitted,
+    };
+    saveAutosave(autosaveKey('friday', student.id), save);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, sessionOwner, student.id, questions, qIndex, input, selectedChoice, answers, submitted]);
 
   const weekSkills: WeekSkill[] = useMemo(() => {
     const byId = new Map<string, WeekSkill>();
@@ -200,6 +273,10 @@ export default function FridayTest({
   );
 
   function buildTest() {
+    // Explicit start: replace any saved test with a fresh one.
+    clearAutosave(autosaveKey('friday', student.id));
+    setSessionOwner(student.id);
+    setRestoredSession(false);
     const perSubject = Math.max(1, Math.min(5, Math.floor(20 / Math.max(subjectsTouched.length, 1))));
     const built: TestQuestion[] = [];
     subjectsTouched.forEach((subject) => {
@@ -293,6 +370,10 @@ export default function FridayTest({
     if (finishedRef.current) return;
     finishedRef.current = true;
     setPhase('results');
+    // Finished — clear the autosave so it never resurrects on refresh.
+    clearAutosave(autosaveKey('friday', student.id));
+    setSessionOwner(null);
+    setRestoredSession(false);
     stopSpeaking();
     setSpeaking(false);
 
@@ -570,8 +651,11 @@ export default function FridayTest({
               <p className="page-eyebrow">
                 Friday Test · {current.subject} · {current.skillName}
               </p>
-              <span className="pill bg-navy-50 text-navy-700 ring-navy-100">
-                Question {qIndex + 1} of {questions.length}
+              <span className="flex flex-wrap items-center gap-2">
+                <SavedIndicator restored={restoredSession} />
+                <span className="pill bg-navy-50 text-navy-700 ring-navy-100">
+                  Question {qIndex + 1} of {questions.length}
+                </span>
               </span>
             </div>
             <div className="mt-4 h-3.5 overflow-hidden rounded-full bg-navy-50 ring-1 ring-inset ring-navy-100">
@@ -728,8 +812,28 @@ export default function FridayTest({
             <p className="mt-3 text-sm text-navy-500">
               It’s a test, so no hints toward answers — but 🙋 Ask the Teacher can always explain
               what a question is asking or what a word means. We’ll review every missed question
-              together at the end.
+              together at the end. Answers save automatically — safe to refresh.
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Start the Friday Test over? The saved answers for this test will be cleared.',
+                  )
+                ) {
+                  clearAutosave(autosaveKey('friday', student.id));
+                  setSessionOwner(null);
+                  setRestoredSession(false);
+                  setQuestions([]);
+                  setAnswers([]);
+                  setPhase('overview');
+                }
+              }}
+              className="btn-ghost mt-4 px-6 py-3 text-base"
+            >
+              Start over
+            </button>
           </div>
         )}
 

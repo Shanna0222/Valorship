@@ -7,6 +7,8 @@ import { IconArrowRight, IconCheck, IconSparkle, IconSpeaker, IconStop, ValorCoi
 import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import DrawingBoard from './DrawingBoard';
 import AskTeacher from './AskTeacher';
+import SavedIndicator from './SavedIndicator';
+import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
 import { generateLesson } from '../../lib/lessons';
 import type { PracticeQuestion } from '../../lib/practice';
 import type { Skill } from '../../lib/types';
@@ -26,6 +28,21 @@ const COIN_SESSION_CAP = 20;
 interface Fact {
   a: number;
   b: number;
+}
+
+/** In-progress multiplication session snapshot (autosaved on every change). */
+interface MultiplicationSave {
+  tableChoice: number | 'mixed';
+  selected: { row: number; col: number };
+  facts: Fact[];
+  index: number;
+  input: string;
+  attempts: number;
+  feedback: { kind: 'correct' | 'wrong' | 'revealed'; message: string } | null;
+  streak: number;
+  bestStreak: number;
+  firstTryCorrect: number;
+  correctCount: number;
 }
 
 function makeFacts(table: number | 'mixed'): Fact[] {
@@ -87,6 +104,10 @@ export default function MultiplicationTab({
   const [speaking, setSpeaking] = useState<'fact' | 'question' | 'feedback' | null>(null);
   const speechSupported = isSpeechSupported();
   const autoQuestionRef = useRef<string | null>(null);
+  // Autosave guards: session owner (student switch must never cross-save)
+  // and whether this mount restored a saved session.
+  const [sessionOwner, setSessionOwner] = useState<string | null>(null);
+  const [restoredSession, setRestoredSession] = useState(false);
 
   // Never keep talking after leaving the tab.
   useEffect(() => () => stopSpeaking(), []);
@@ -95,6 +116,67 @@ export default function MultiplicationTab({
   const current = facts[index];
   const questionCompleted =
     feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+
+  // Restore after refresh / tab switch / student switch: reopen this
+  // student's in-progress set exactly where she left off.
+  useEffect(() => {
+    setSessionOwner(null);
+    setRestoredSession(false);
+    setFacts([]);
+    setFinished(false);
+    finishedRef.current = false;
+    const save = loadAutosave<MultiplicationSave>(autosaveKey('multiplication', studentId));
+    if (!save || !Array.isArray(save.facts) || save.facts.length === 0) return;
+    setSessionOwner(studentId);
+    setTableChoice(save.tableChoice);
+    setSelected(save.selected);
+    setFacts(save.facts);
+    setIndex(Math.min(save.index, save.facts.length - 1));
+    setInput(save.input);
+    setAttempts(save.attempts);
+    setFeedback(save.feedback);
+    setStreak(save.streak);
+    setBestStreak(save.bestStreak);
+    setFirstTryCorrect(save.firstTryCorrect);
+    setCorrectCount(save.correctCount);
+    setCoinsEarned(0);
+    setGradePosted(null);
+    setRestoredSession(true);
+  }, [studentId]);
+
+  // Autosave on EVERY change — typing, submitting, next fact.
+  useEffect(() => {
+    if (!practicing || sessionOwner !== studentId) return;
+    const save: MultiplicationSave = {
+      tableChoice,
+      selected,
+      facts,
+      index,
+      input,
+      attempts,
+      feedback,
+      streak,
+      bestStreak,
+      firstTryCorrect,
+      correctCount,
+    };
+    saveAutosave(autosaveKey('multiplication', studentId), save);
+  }, [
+    practicing,
+    sessionOwner,
+    studentId,
+    tableChoice,
+    selected,
+    facts,
+    index,
+    input,
+    attempts,
+    feedback,
+    streak,
+    bestStreak,
+    firstTryCorrect,
+    correctCount,
+  ]);
 
   // Focus "Next question" once answered; cursor in the box for each new fact.
   useEffect(() => {
@@ -157,6 +239,10 @@ export default function MultiplicationTab({
   function startPractice() {
     stopVoice();
     autoQuestionRef.current = null;
+    // Explicit start/restart: replace any saved session with a fresh set.
+    clearAutosave(autosaveKey('multiplication', studentId));
+    setSessionOwner(studentId);
+    setRestoredSession(false);
     setFacts(makeFacts(tableChoice));
     setIndex(0);
     setInput('');
@@ -220,6 +306,10 @@ export default function MultiplicationTab({
     if (finishedRef.current) return;
     finishedRef.current = true;
     setFinished(true);
+    // Finished — clear the autosave so it never resurrects on refresh.
+    clearAutosave(autosaveKey('multiplication', studentId));
+    setSessionOwner(null);
+    setRestoredSession(false);
 
     const total = facts.length || QUESTION_COUNT;
     const tableLabel = tableChoice === 'mixed' ? 'mixed tables' : `${tableChoice}s`;
@@ -421,10 +511,13 @@ export default function MultiplicationTab({
             </p>
           </div>
           {practicing && (
-            <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
-              <IconSparkle className="h-3.5 w-3.5" />
-              Streak: {streak}
-              {bestStreak > 1 ? ` · best ${bestStreak}` : ''}
+            <span className="flex flex-wrap items-center gap-2">
+              <SavedIndicator restored={restoredSession} />
+              <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
+                <IconSparkle className="h-3.5 w-3.5" />
+                Streak: {streak}
+                {bestStreak > 1 ? ` · best ${bestStreak}` : ''}
+              </span>
             </span>
           )}
         </div>
@@ -593,6 +686,21 @@ export default function MultiplicationTab({
                 className="btn-ghost px-6 py-3.5 text-base"
               >
                 {showBoard ? 'Hide drawing board' : '✏️ Drawing board'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Start over with new facts? The saved answers for this practice set will be cleared.',
+                    )
+                  ) {
+                    startPractice();
+                  }
+                }}
+                className="btn-ghost px-6 py-3.5 text-base"
+              >
+                Start over
               </button>
             </div>
 
