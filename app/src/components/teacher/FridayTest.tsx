@@ -4,6 +4,15 @@ import DrawingBoard from './DrawingBoard';
 import AskTeacher from './AskTeacher';
 import SavedIndicator from './SavedIndicator';
 import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
+import { DrawingGallery } from '../AnswerDrawings';
+import {
+  NO_DRAWING,
+  archiveDrawings,
+  insertPracticeSessions,
+  makeDrawingRecord,
+  type AnswerDrawing,
+  type SelectedDrawing,
+} from '../../lib/drawings';
 import { generateLesson } from '../../lib/lessons';
 import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
@@ -57,6 +66,9 @@ interface FridaySave {
   selectedChoice: string | null;
   answers: string[];
   submitted: boolean;
+  /** Selected/sent drawings. No correctness is stored during the test. */
+  currentDrawing?: SelectedDrawing;
+  sentDrawings?: AnswerDrawing[];
 }
 
 const COMPLETION_COINS = 15;
@@ -110,6 +122,8 @@ export default function FridayTest({
   const { isStudentPortal } = usePortal();
   const [gradesPosted, setGradesPosted] = useState<string | null>(null);
   const [advancementNote, setAdvancementNote] = useState<string | null>(null);
+  const [currentDrawing, setCurrentDrawing] = useState<SelectedDrawing>(NO_DRAWING);
+  const [sentDrawings, setSentDrawings] = useState<AnswerDrawing[]>([]);
   const finishedRef = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
   // Autosave guards: session owner (student switch must never cross-save)
@@ -183,6 +197,8 @@ export default function FridayTest({
     setInput(save.input);
     setSelectedChoice(save.selectedChoice);
     setSubmitted(save.submitted);
+    setCurrentDrawing(save.currentDrawing ?? NO_DRAWING);
+    setSentDrawings(save.sentDrawings ?? []);
     setSaveNote(null);
     setGradesPosted(null);
     setAdvancementNote(null);
@@ -204,10 +220,12 @@ export default function FridayTest({
       selectedChoice,
       answers,
       submitted,
+      currentDrawing,
+      sentDrawings,
     };
     saveAutosave(autosaveKey('friday', student.id), save);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, sessionOwner, student.id, questions, qIndex, input, selectedChoice, answers, submitted]);
+  }, [phase, sessionOwner, student.id, questions, qIndex, input, selectedChoice, answers, submitted, currentDrawing, sentDrawings]);
 
   const weekSkills: WeekSkill[] = useMemo(() => {
     const byId = new Map<string, WeekSkill>();
@@ -311,6 +329,8 @@ export default function FridayTest({
     setInput('');
     setSelectedChoice(null);
     setSubmitted(false);
+    setCurrentDrawing(NO_DRAWING);
+    setSentDrawings([]);
     setSaveNote(null);
     setGradesPosted(null);
     setAdvancementNote(null);
@@ -393,7 +413,8 @@ export default function FridayTest({
         if (correct) entry.correct += 1;
         bySkill.set(skill.id, entry);
       });
-      const rows = [...bySkill.values()].map(({ skill, total, correct }) => ({
+      const skillRows = [...bySkill.values()];
+      const rows = skillRows.map(({ skill, total, correct }) => ({
         parent_id: userId,
         student_id: student.id,
         skill_id: skill.id,
@@ -402,7 +423,31 @@ export default function FridayTest({
         correct,
         score_pct: Math.round((correct / total) * 1000) / 10,
       }));
-      const { error: insertErr } = await supabase.from('practice_sessions').insert(rows);
+      // Correctness is attached only now, after the test is finished.
+      const finalDrawings = sentDrawings.map((drawing) => ({
+        ...drawing,
+        correct: graded[drawing.questionIndex]?.correct,
+      }));
+      const answersByRow = skillRows.map(({ skill }) =>
+        finalDrawings.filter(
+          (d) => questions[d.questionIndex]?.skillId === skill.id,
+        ),
+      );
+      const { error: insertErr, storedInDb } = await insertPracticeSessions(
+        rows,
+        answersByRow,
+      );
+      archiveDrawings(
+        makeDrawingRecord({
+          studentId: student.id,
+          source: 'friday-test',
+          title: `Friday Test — week of ${formatDate(monday)}`,
+          subject: 'Friday Test',
+          skillId: null,
+          drawings: finalDrawings,
+          storedInDb,
+        }),
+      );
       if (insertErr) {
         setSaveNote('Test evidence could not be saved yet — check that supabase/schema-teacher.sql has been run.');
       } else {
@@ -508,6 +553,19 @@ export default function FridayTest({
     const next = [...answers];
     next[qIndex] = given;
     setAnswers(next);
+    if (currentDrawing.selected && currentDrawing.dataUrl) {
+      const drawing: AnswerDrawing = {
+        questionIndex: qIndex,
+        prompt: current.prompt,
+        givenAnswer: given.trim(),
+        drawingDataUrl: currentDrawing.dataUrl,
+        attachedAt: new Date().toISOString(),
+      };
+      setSentDrawings((prev) => [
+        ...prev.filter((d) => d.questionIndex !== qIndex),
+        drawing,
+      ]);
+    }
     setSubmitted(true);
   }
 
@@ -522,6 +580,8 @@ export default function FridayTest({
     setInput('');
     setSelectedChoice(null);
     setSubmitted(false);
+    setCurrentDrawing(NO_DRAWING);
+    setShowBoard(false);
   }
 
 
@@ -723,7 +783,21 @@ export default function FridayTest({
             </div>
             {showBoard && (
               <div className="mt-4">
-                <DrawingBoard suggestedGroups={boardGroups.count} groupHint={boardGroups.hint} />
+                <DrawingBoard
+                  key={`friday-${qIndex}`}
+                  suggestedGroups={boardGroups.count}
+                  groupHint={boardGroups.hint}
+                  sendSelected={currentDrawing.selected}
+                  initialDrawing={currentDrawing.dataUrl}
+                  onSendSelectedChange={(selected, dataUrl) =>
+                    setCurrentDrawing({ selected, dataUrl })
+                  }
+                  onDrawingChange={(dataUrl) =>
+                    setCurrentDrawing((prev) =>
+                      prev.selected ? { selected: true, dataUrl } : prev,
+                    )
+                  }
+                />
               </div>
             )}
 
@@ -827,6 +901,8 @@ export default function FridayTest({
                   setRestoredSession(false);
                   setQuestions([]);
                   setAnswers([]);
+                  setCurrentDrawing(NO_DRAWING);
+                  setSentDrawings([]);
                   setPhase('overview');
                 }
               }}
@@ -866,6 +942,24 @@ export default function FridayTest({
                 </div>
               ))}
             </div>
+
+            {sentDrawings.length > 0 && (
+              <div className="mt-6 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
+                <p className="font-display text-lg font-semibold text-navy-900">
+                  🎨 Drawings sent with answers ({sentDrawings.length})
+                </p>
+                <p className="mb-3 mt-1 text-[15px] text-navy-700">
+                  {student.first_name} chose to send these drawings — tap one to see it big.
+                </p>
+                <DrawingGallery
+                  drawings={sentDrawings.map((d) => ({
+                    ...d,
+                    correct: results[d.questionIndex]?.correct,
+                  }))}
+                  studentName={student.first_name}
+                />
+              </div>
+            )}
 
             {results.some((r) => !r.correct) ? (
               <>

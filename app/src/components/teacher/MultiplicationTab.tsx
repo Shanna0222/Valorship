@@ -9,6 +9,15 @@ import DrawingBoard from './DrawingBoard';
 import AskTeacher from './AskTeacher';
 import SavedIndicator from './SavedIndicator';
 import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
+import { DrawingGallery } from '../AnswerDrawings';
+import {
+  NO_DRAWING,
+  archiveDrawings,
+  insertPracticeSessions,
+  makeDrawingRecord,
+  type AnswerDrawing,
+  type SelectedDrawing,
+} from '../../lib/drawings';
 import { generateLesson } from '../../lib/lessons';
 import type { PracticeQuestion } from '../../lib/practice';
 import type { Skill } from '../../lib/types';
@@ -43,6 +52,8 @@ interface MultiplicationSave {
   bestStreak: number;
   firstTryCorrect: number;
   correctCount: number;
+  currentDrawing?: SelectedDrawing;
+  sentDrawings?: AnswerDrawing[];
 }
 
 function makeFacts(table: number | 'mixed'): Fact[] {
@@ -98,6 +109,8 @@ export default function MultiplicationTab({
   const [finished, setFinished] = useState(false);
   const [coinsEarned, setCoinsEarned] = useState(0);
   const [gradePosted, setGradePosted] = useState<string | null>(null);
+  const [currentDrawing, setCurrentDrawing] = useState<SelectedDrawing>(NO_DRAWING);
+  const [sentDrawings, setSentDrawings] = useState<AnswerDrawing[]>([]);
   const finishedRef = useRef(false);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const answerInputRef = useRef<HTMLInputElement>(null);
@@ -139,6 +152,8 @@ export default function MultiplicationTab({
     setBestStreak(save.bestStreak);
     setFirstTryCorrect(save.firstTryCorrect);
     setCorrectCount(save.correctCount);
+    setCurrentDrawing(save.currentDrawing ?? NO_DRAWING);
+    setSentDrawings(save.sentDrawings ?? []);
     setCoinsEarned(0);
     setGradePosted(null);
     setRestoredSession(true);
@@ -159,6 +174,8 @@ export default function MultiplicationTab({
       bestStreak,
       firstTryCorrect,
       correctCount,
+      currentDrawing,
+      sentDrawings,
     };
     saveAutosave(autosaveKey('multiplication', studentId), save);
   }, [
@@ -176,6 +193,8 @@ export default function MultiplicationTab({
     bestStreak,
     firstTryCorrect,
     correctCount,
+    currentDrawing,
+    sentDrawings,
   ]);
 
   // Focus "Next question" once answered; cursor in the box for each new fact.
@@ -252,6 +271,8 @@ export default function MultiplicationTab({
     setBestStreak(0);
     setFirstTryCorrect(0);
     setCorrectCount(0);
+    setCurrentDrawing(NO_DRAWING);
+    setSentDrawings([]);
     setCoinsEarned(0);
     setGradePosted(null);
     setFinished(false);
@@ -263,6 +284,20 @@ export default function MultiplicationTab({
     const value = Number(input.replace(/[,\s]/g, ''));
     if (input.trim() === '' || Number.isNaN(value)) return;
     const answer = current.a * current.b;
+    if (currentDrawing.selected && currentDrawing.dataUrl) {
+      const drawing: AnswerDrawing = {
+        questionIndex: index,
+        prompt: `What is ${current.a} × ${current.b}?`,
+        givenAnswer: input.trim(),
+        correct: value === answer,
+        drawingDataUrl: currentDrawing.dataUrl,
+        attachedAt: new Date().toISOString(),
+      };
+      setSentDrawings((prev) => [
+        ...prev.filter((d) => d.questionIndex !== index),
+        drawing,
+      ]);
+    }
     if (value === answer) {
       if (attempts === 0) {
         setFirstTryCorrect((n) => n + 1);
@@ -330,18 +365,37 @@ export default function MultiplicationTab({
         `Posted to gradebook: ${finalCorrect}/${total} (${Math.round((finalCorrect / total) * 100)}%)`,
       );
     }
-    // Save as practice evidence against the multiplication skill, if found.
+    // Save as practice evidence against the multiplication skill, if
+    // found, with any drawings sent with answers.
+    let storedInDb = false;
     if (supabase && evidenceSkill) {
-      await supabase.from('practice_sessions').insert({
-        parent_id: userId,
-        student_id: studentId,
-        skill_id: evidenceSkill.id,
-        subject: 'Math',
-        total,
-        correct: finalCorrect,
-        score_pct: Math.round((finalCorrect / total) * 1000) / 10,
-      });
+      const result = await insertPracticeSessions(
+        [
+          {
+            parent_id: userId,
+            student_id: studentId,
+            skill_id: evidenceSkill.id,
+            subject: 'Math',
+            total,
+            correct: finalCorrect,
+            score_pct: Math.round((finalCorrect / total) * 1000) / 10,
+          },
+        ],
+        [sentDrawings],
+      );
+      storedInDb = result.storedInDb;
     }
+    archiveDrawings(
+      makeDrawingRecord({
+        studentId,
+        source: 'multiplication',
+        title: `Multiplication practice — ${tableLabel}`,
+        subject: 'Math',
+        skillId: evidenceSkill?.id ?? null,
+        drawings: sentDrawings,
+        storedInDb,
+      }),
+    );
 
     const coins = Math.min(COIN_SESSION_CAP, finalFirstTry * COINS_PER_FIRST_TRY);
     if (coins > 0) {
@@ -371,6 +425,8 @@ export default function MultiplicationTab({
     setInput('');
     setAttempts(0);
     setFeedback(null);
+    setCurrentDrawing(NO_DRAWING);
+    setShowBoard(false);
   }
 
   const cellClass = (row: number, col: number) => {
@@ -707,8 +763,19 @@ export default function MultiplicationTab({
             {showBoard && (
               <div className="mt-6">
                 <DrawingBoard
+                  key={`mult-${index}`}
                   suggestedGroups={current.a}
                   groupHint={`Stamp ${current.a} groups, then put ${current.b} dots in each group to find ${current.a} × ${current.b}.`}
+                  sendSelected={currentDrawing.selected}
+                  initialDrawing={currentDrawing.dataUrl}
+                  onSendSelectedChange={(selected, dataUrl) =>
+                    setCurrentDrawing({ selected, dataUrl })
+                  }
+                  onDrawingChange={(dataUrl) =>
+                    setCurrentDrawing((prev) =>
+                      prev.selected ? { selected: true, dataUrl } : prev,
+                    )
+                  }
                 />
               </div>
             )}
@@ -745,6 +812,14 @@ export default function MultiplicationTab({
               <p className="mt-4 font-semibold text-emerald-700">
                 ✓ {gradePosted}. {isStudentPortal ? 'Ask your parent to mark mastery when you are ready.' : 'Grades post automatically — you decide mastery.'}
               </p>
+            )}
+            {sentDrawings.length > 0 && (
+              <div className="mt-6 text-left">
+                <p className="mb-3 font-display text-lg font-semibold text-navy-900">
+                  🎨 Drawings sent with answers ({sentDrawings.length})
+                </p>
+                <DrawingGallery drawings={sentDrawings} studentName={studentName} />
+              </div>
             )}
             <button type="button" onClick={startPractice} className="btn-primary mt-6 px-7 py-3.5 text-base">
               Practice again

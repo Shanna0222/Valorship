@@ -24,10 +24,22 @@ const HEIGHT = 540;
 export default function DrawingBoard({
   suggestedGroups,
   groupHint,
+  sendSelected = false,
+  initialDrawing = null,
+  onSendSelectedChange,
+  onDrawingChange,
 }: {
   /** For a ÷ b stamp b circles; for a × b stamp a groups. */
   suggestedGroups?: number;
   groupHint?: string;
+  /** True when Rhea tapped "Send drawing with my answer" for this question. */
+  sendSelected?: boolean;
+  /** Previously selected drawing to restore (autosave / refresh). */
+  initialDrawing?: string | null;
+  onSendSelectedChange?: (selected: boolean, dataUrl: string | null) => void;
+  /** Fires with the fresh downscaled PNG whenever the drawing changes
+      while selected, so edits after selecting still send. */
+  onDrawingChange?: (dataUrl: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
@@ -64,7 +76,45 @@ export default function DrawingBoard({
       ctx.lineTo(WIDTH, y);
       ctx.stroke();
     }
+    // Restore a drawing she already chose to send (refresh / reopen board).
+    if (initialDrawing) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, WIDTH, HEIGHT);
+      img.src = initialDrawing;
+    }
+    // initialDrawing is read once on mount; parents remount per question.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Downscaled PNG of the board — what actually travels with the answer. */
+  function exportDrawing(): string | null {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const out = document.createElement('canvas');
+    out.width = 640;
+    out.height = Math.round((640 * HEIGHT) / WIDTH);
+    const ctx = out.getContext('2d');
+    if (!ctx) return canvas.toDataURL('image/png');
+    ctx.fillStyle = '#fffdf6';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    return out.toDataURL('image/png');
+  }
+
+  /** After any edit, keep the selected-to-send copy in sync. */
+  function publishIfSelected() {
+    if (!sendSelected) return;
+    const dataUrl = exportDrawing();
+    if (dataUrl) onDrawingChange?.(dataUrl);
+  }
+
+  function toggleSend() {
+    if (sendSelected) {
+      onSendSelectedChange?.(false, null);
+    } else {
+      onSendSelectedChange?.(true, exportDrawing());
+    }
+  }
 
   function snapshot() {
     const canvas = canvasRef.current;
@@ -87,6 +137,7 @@ export default function DrawingBoard({
     };
     img.src = previous;
     setCanUndo(undoStackRef.current.length > 0);
+    window.setTimeout(publishIfSelected, 60);
   }
 
   function clearBoard() {
@@ -111,6 +162,7 @@ export default function DrawingBoard({
       ctx.lineTo(WIDTH, y);
       ctx.stroke();
     }
+    publishIfSelected();
   }
 
   /** Stamp empty group circles to share dots into (division helper). */
@@ -141,6 +193,7 @@ export default function DrawingBoard({
       ctx.textAlign = 'center';
       ctx.fillText(String(i + 1), cx, cy - Math.max(26, radius) + 24);
     }
+    publishIfSelected();
   }
 
   function pointFromEvent(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -174,6 +227,7 @@ export default function DrawingBoard({
     if (tool === 'dot') {
       stampDot(point.x, point.y);
       drawingRef.current = false;
+      publishIfSelected();
       return;
     }
     drawingRef.current = true;
@@ -210,6 +264,7 @@ export default function DrawingBoard({
   }
 
   function handlePointerUp() {
+    if (drawingRef.current) publishIfSelected();
     drawingRef.current = false;
     lastPointRef.current = null;
   }
@@ -315,6 +370,25 @@ export default function DrawingBoard({
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
       />
+      <button
+        type="button"
+        onClick={toggleSend}
+        aria-pressed={sendSelected}
+        className={`mt-4 flex min-h-[64px] w-full items-center justify-center gap-2 rounded-3xl border-2 px-6 py-4 text-lg font-extrabold transition focus:outline-none focus:ring-4 focus:ring-gold-300 ${
+          sendSelected
+            ? 'border-emerald-500 bg-emerald-500 text-white shadow-soft'
+            : 'border-gold-500 bg-gold-400 text-navy-950 shadow-gold hover:brightness-105'
+        }`}
+      >
+        {sendSelected
+          ? '✓ Drawing will send with my answer'
+          : '📤 Send drawing with my answer'}
+      </button>
+      <p className="mt-2 text-center text-sm font-semibold text-navy-600" aria-live="polite">
+        {sendSelected
+          ? 'Your parent will see this drawing with your answer. Tap again if you change your mind.'
+          : 'Want your parent to see your work? Tap the gold button, then submit your answer.'}
+      </p>
       <p className="mt-2.5 text-[13px] text-navy-500">
         Tip: for division, stamp the groups first, then share dots one at a time into each
         circle. For multiplication, draw equal groups or an array of dots.
