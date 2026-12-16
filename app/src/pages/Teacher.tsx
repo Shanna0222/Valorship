@@ -946,8 +946,22 @@ export default function Teacher() {
     ? skillById.get(activeSkill.next_skill_id)
     : undefined;
 
+  // Current Ask-the-Teacher context: the practice question while practicing,
+  // otherwise the lesson skill. Powers the always-visible floating button.
+  const askContext = {
+    parentId: user?.id ?? '',
+    studentId: selectedStudent ?? '',
+    studentName,
+    skill: activeSkill,
+    lesson,
+    question: phase === 'practice' ? (currentQuestion ?? null) : null,
+    mode: phase === 'practice' ? ('practice' as const) : ('lesson' as const),
+    attempts: phase === 'practice' ? attempts : 0,
+    completed: phase === 'practice' ? questionCompleted : phase === 'results',
+  };
+
   return (
-    <div>
+    <div className="pb-24 sm:pb-20">
       <PageHeader
         eyebrow="AI Teacher + workbook"
         title="AI Teacher"
@@ -1369,10 +1383,6 @@ export default function Teacher() {
                       <>
                         {/* Hook */}
                         <p className="text-lg leading-relaxed text-navy-800">{lesson.hook}</p>
-                        <p className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full bg-navy-900 px-4 py-2 text-[15px] font-bold text-white">
-                          <IconSparkle className="h-4 w-4 text-gold-300" />
-                          Strategy: {lesson.strategyName}
-                        </p>
                         <div className="mt-5 flex flex-wrap items-center gap-4 rounded-3xl border-2 border-dashed border-gold-300 bg-gold-50/70 px-5 py-4">
                           <p className="min-w-[200px] flex-1 text-[16px] font-semibold leading-relaxed text-navy-800">
                             Confused about anything, {studentName}? Raise your hand — your teacher
@@ -1394,6 +1404,10 @@ export default function Teacher() {
                           />
                         </div>
 
+                        <p className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full bg-navy-900 px-4 py-2 text-[15px] font-bold text-white">
+                          <IconSparkle className="h-4 w-4 text-gold-300" />
+                          Strategy: {lesson.strategyName}
+                        </p>
                         {/* Vocabulary */}
                         <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
                           Words to know
@@ -2202,6 +2216,13 @@ export default function Teacher() {
           </div>
           )}
         </>
+      )}
+
+      {/* Always-visible Ask the Teacher (lesson/practice/results). The
+          Multiplication and Friday tabs render their own floating button
+          with their current-question context. */}
+      {student && activeSkill && (tab === 'teacher' || (tab === 'friday' && activeBreak && !fridayOverride)) && (
+        <AskTeacher variant="floating" voiceURI={voiceURI} context={askContext} />
       )}
     </div>
   );

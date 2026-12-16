@@ -7,6 +7,9 @@ import SetupNotice from '../components/SetupNotice';
 import BreakBanner from '../components/BreakBanner';
 import ProgressOverview from '../components/ProgressOverview';
 import { BadgeShelf } from '../components/BadgeShelf';
+import AskTeacher from '../components/teacher/AskTeacher';
+import { generateLesson } from '../lib/lessons';
+import { loadVoiceURI } from '../lib/speech';
 import {
   Avatar,
   IconArrowRight,
@@ -69,6 +72,23 @@ export default function StudentHome() {
 
   const isFriday = new Date().getDay() === 5;
 
+  // Ask-the-Teacher context for this page: the first of today's lessons
+  // (floating button + banner under Today's lessons).
+  const askSkill = todaysLessons[0]?.next.skill ?? null;
+  const askContext = student
+    ? {
+        parentId: user?.id ?? '',
+        studentId: student.id,
+        studentName: student.first_name,
+        skill: askSkill,
+        lesson: askSkill ? generateLesson(askSkill, student.first_name) : null,
+        question: null,
+        mode: 'lesson' as const,
+        attempts: 0,
+        completed: false,
+      }
+    : null;
+
   if (!configured) return <SetupNotice />;
   if (studentsLoading || loading) return <LoadingState label="Loading your portal…" />;
 
@@ -84,7 +104,7 @@ export default function StudentHome() {
   }
 
   return (
-    <div>
+    <div className="pb-24 sm:pb-20">
       <BreakBanner studentId={student.id} studentName={student.first_name} showUpcoming />
 
       {/* Greeting ------------------------------------------------------- */}
@@ -125,6 +145,15 @@ export default function StudentHome() {
         <p className="mt-1 text-sm text-navy-500">
           Your teacher teaches first, then you practice what you learned.
         </p>
+        {askContext && (
+          <div className="mt-4 flex flex-wrap items-center gap-4 rounded-3xl border-2 border-dashed border-gold-300 bg-gold-50/70 px-5 py-4">
+            <p className="min-w-[200px] flex-1 text-[16px] font-semibold leading-relaxed text-navy-800">
+              Confused about anything, {student.first_name}? Raise your hand — tap the gold
+              button and ask your teacher. It stays in the corner of your screen, too.
+            </p>
+            <AskTeacher voiceURI={loadVoiceURI()} context={askContext} />
+          </div>
+        )}
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           {todaysLessons.map(({ subject, next }) => (
             <Link
@@ -192,6 +221,11 @@ export default function StudentHome() {
         <p className="mt-6 text-center text-sm text-navy-400">
           This is {student.first_name}'s portal. A parent can switch students in the Parent Portal.
         </p>
+      )}
+
+      {/* Always-visible Ask the Teacher */}
+      {askContext && (
+        <AskTeacher variant="floating" voiceURI={loadVoiceURI()} context={askContext} />
       )}
     </div>
   );
