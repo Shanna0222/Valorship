@@ -46,7 +46,7 @@ import {
 import { BADGE_DEFS, fetchBadges } from '../lib/badges';
 
 /* ---------------------------------------------------------------------------
-   Reports (P6). Six printable report types built from the same records:
+   Reports (P6). Seven printable report types built from the same records:
    attendance, gradebook, skill mastery, practice evidence, and badges.
    Print / "Save as PDF" both go through window.print() — the print CSS
    below (plus the global .no-print rules) leaves only the report sheet.
@@ -58,7 +58,8 @@ type ReportType =
   | 'attendance'
   | 'mastery'
   | 'conference'
-  | 'portfolio';
+  | 'portfolio'
+  | 'end-of-year';
 
 const REPORT_TYPES: { value: ReportType; label: string; emoji: string; blurb: string }[] = [
   { value: 'progress', label: 'Progress Report', emoji: '📈', blurb: 'Attendance, grades, and mastery at a glance.' },
@@ -67,6 +68,7 @@ const REPORT_TYPES: { value: ReportType; label: string; emoji: string; blurb: st
   { value: 'mastery', label: 'Skill Mastery Report', emoji: '⭐', blurb: 'Mastered and in-progress skills by subject.' },
   { value: 'conference', label: 'Parent Conference Report', emoji: '🤝', blurb: 'Summary, practice areas, recent work, notes lines.' },
   { value: 'portfolio', label: 'Homeschool Portfolio Report', emoji: '🗂️', blurb: 'School-year summary with badges and work samples.' },
+  { value: 'end-of-year', label: 'End-of-Year Report', emoji: '🏁', blurb: 'Final school-year record: grades, attendance, mastery, badges.' },
 ];
 
 type Period = 'all' | 'week' | 'month' | 'nine-weeks' | 'semester' | 'year';
@@ -639,7 +641,7 @@ export default function Reports() {
   const periodLabel =
     reportType === 'report-card'
       ? periodLabelOf(data.rcKey, granularity)
-      : reportType === 'portfolio'
+      : reportType === 'portfolio' || reportType === 'end-of-year'
         ? periodLabelOf(data.yearKey, 'year')
         : reportType === 'mastery'
           ? 'Current mastery'
@@ -780,7 +782,7 @@ export default function Reports() {
                 </>
               )}
 
-              {reportType === 'portfolio' && (
+              {(reportType === 'portfolio' || reportType === 'end-of-year') && (
                 <label className="label">
                   School year
                   <select
@@ -1239,6 +1241,95 @@ export default function Reports() {
                     entries={data.yearWorkSamples}
                     emptyText="No graded work recorded this school year yet."
                   />
+                </>
+              )}
+
+              {reportType === 'end-of-year' && (
+                <>
+                  <SectionHeading>End-of-year summary — {periodLabel}</SectionHeading>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <StatCard
+                      value={averagePct(data.yearGrades) !== null ? `${averagePct(data.yearGrades)}%` : '—'}
+                      label="Final overall average"
+                      hint={`${data.yearGrades.length} graded entries this school year`}
+                      accent
+                    />
+                    <StatCard
+                      value={attendanceRate(data.yearAtt) !== null ? `${attendanceRate(data.yearAtt)}%` : '—'}
+                      label="Attendance rate"
+                      hint={`${data.yearAtt.filter((r) => ATTENDED_STATUSES.includes(r.status)).length} attended days`}
+                    />
+                    <StatCard value={String(data.masteredCount)} label="Skills mastered" hint="Parent-approved" />
+                    <StatCard value={String(data.inProgressCount)} label="Skills in progress" hint="Carrying into next year" />
+                  </div>
+
+                  <SectionHeading>Final subject grades</SectionHeading>
+                  <GradeTable
+                    rows={averagesBySubject(data.yearGrades)}
+                    overall={averagePct(data.yearGrades)}
+                    totalCount={data.yearGrades.length}
+                  />
+
+                  <SectionHeading>Attendance for the year</SectionHeading>
+                  <AttendanceSummary records={data.yearAtt} />
+
+                  <SectionHeading>Mastered skills by subject</SectionHeading>
+                  {data.masteredGroups.length === 0 ? (
+                    <p className="mt-3 text-navy-600">No skills marked Mastered this year yet.</p>
+                  ) : (
+                    data.masteredGroups.map(([subject, rows]) => (
+                      <div key={subject} className="mt-5">
+                        <h3 className="font-display text-lg font-semibold text-navy-900">
+                          {subject} <span className="text-sm font-medium text-navy-500">({rows.length})</span>
+                        </h3>
+                        <ul className="mt-2 flex flex-wrap gap-2">
+                          {rows.map((row, i) => (
+                            <li key={`${subject}-${i}`} className="pill print-exact bg-emerald-50 py-1.5 text-[13px] text-emerald-800 ring-emerald-200">
+                              ⭐ {row.skill?.name ?? 'Mastered skill'}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))
+                  )}
+
+                  <SectionHeading>Still in progress</SectionHeading>
+                  {data.inProgressGroups.length === 0 ? (
+                    <p className="mt-3 text-navy-600">Nothing left in progress — clean finish!</p>
+                  ) : (
+                    data.inProgressGroups.map(([subject, rows]) => (
+                      <div key={subject} className="mt-5">
+                        <h3 className="font-display text-lg font-semibold text-navy-900">
+                          {subject} <span className="text-sm font-medium text-navy-500">({rows.length})</span>
+                        </h3>
+                        <ul className="mt-2 divide-y divide-navy-50">
+                          {rows.map((row, i) => (
+                            <li key={`${subject}-${i}`} className="flex flex-wrap items-center gap-2.5 py-2 text-sm">
+                              <span className="min-w-0 flex-1 font-medium text-navy-700">{row.skill?.name ?? 'Skill in progress'}</span>
+                              <span className="pill print-exact bg-gold-50 text-gold-700 ring-gold-200">{row.level}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))
+                  )}
+
+                  <SectionHeading>Badges earned</SectionHeading>
+                  {badgesUnavailable || earnedBadgeDefs.length === 0 ? (
+                    <p className="mt-3 text-navy-600">No badges recorded for this year.</p>
+                  ) : (
+                    <ul className="mt-4 flex flex-wrap gap-2">
+                      {earnedBadgeDefs.map((def) => (
+                        <li key={def.key} className="pill print-exact bg-gold-50 px-3.5 py-1.5 text-sm text-gold-800 ring-gold-300">
+                          <span aria-hidden="true">{def.emoji}</span> {def.title}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <SectionHeading>Parent notes & next-year goals</SectionHeading>
+                  <NotesLines title="Year highlights" lines={3} />
+                  <NotesLines title="Goals for next school year" lines={3} />
                 </>
               )}
 

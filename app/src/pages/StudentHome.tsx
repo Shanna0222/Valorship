@@ -20,7 +20,9 @@ import {
   ValorCoin,
 } from '../components/ui';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
-import { SUBJECTS, SUBJECT_META, subjectsForGrade, type Skill, type StudentSkill, type Subject } from '../lib/types';
+import { learningStreak } from '../lib/mastery';
+import StudentMasteryCards from '../components/StudentMasteryCards';
+import { SUBJECTS, SUBJECT_META, subjectsForGrade, type AttendanceRecord, type GradebookEntry, type PracticeSession, type Skill, type StudentSkill, type Subject } from '../lib/types';
 
 const SUBJECT_EMOJI: Record<Subject, string> = Object.fromEntries(
   SUBJECTS.map((s) => [s, SUBJECT_META[s].emoji]),
@@ -36,6 +38,9 @@ export default function StudentHome() {
   const { students, loading: studentsLoading, currentStudent: student } = useStudents();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [studentSkills, setStudentSkills] = useState<StudentSkill[]>([]);
+  const [sessions, setSessions] = useState<PracticeSession[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [grades, setGrades] = useState<GradebookEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -45,13 +50,22 @@ export default function StudentHome() {
     }
     let cancelled = false;
     async function load() {
-      const [skillsRes, ssRes] = await Promise.all([
+      const [skillsRes, ssRes, sessRes, attRes, gradeRes] = await Promise.all([
         supabase!.from('skills').select('*').order('sort_order'),
         supabase!.from('student_skills').select('*').eq('student_id', student!.id),
+        supabase!.from('practice_sessions').select('*').eq('student_id', student!.id)
+          .order('created_at', { ascending: false }).limit(500),
+        supabase!.from('attendance_records').select('*').eq('student_id', student!.id)
+          .order('date', { ascending: false }).limit(1000),
+        supabase!.from('gradebook_entries').select('*').eq('student_id', student!.id)
+          .order('date', { ascending: false }).limit(500),
       ]);
       if (cancelled) return;
       setSkills((skillsRes.data as Skill[]) ?? []);
       setStudentSkills((ssRes.data as StudentSkill[]) ?? []);
+      setSessions(sessRes.error ? [] : ((sessRes.data as PracticeSession[]) ?? []));
+      setAttendance(attRes.error ? [] : ((attRes.data as AttendanceRecord[]) ?? []));
+      setGrades(gradeRes.error ? [] : ((gradeRes.data as GradebookEntry[]) ?? []));
       setLoading(false);
     }
     load();
@@ -71,7 +85,7 @@ export default function StudentHome() {
   }, [student, skills, studentSkills]);
 
   const isFriday = new Date().getDay() === 5;
-
+  const streak = useMemo(() => learningStreak(attendance, sessions), [attendance, sessions]);
   // Ask-the-Teacher context for this page: the first of today's lessons
   // (floating button + banner under Today's lessons).
   const askSkill = todaysLessons[0]?.next.skill ?? null;
@@ -124,6 +138,17 @@ export default function StudentHome() {
             </p>
           </div>
           <div className="flex items-center gap-3 rounded-3xl bg-white/10 px-5 py-4 ring-1 ring-white/20 backdrop-blur-sm">
+            <span className="text-4xl" aria-hidden="true">🔥</span>
+            <span>
+              <span className="block font-display text-3xl font-bold leading-none text-gold-200">
+                {streak.current}
+              </span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-navy-100">
+                Day streak{streak.activeToday ? ' ✓' : ''}
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-3 rounded-3xl bg-white/10 px-5 py-4 ring-1 ring-white/20 backdrop-blur-sm">
             <ValorCoin className="h-12 w-12" />
             <span>
               <span className="block font-display text-3xl font-bold leading-none text-gold-200">
@@ -136,6 +161,16 @@ export default function StudentHome() {
           </div>
         </div>
       </section>
+
+      {/* ✅💪🎯 Centerpiece: know / practicing / learning next ------------- */}
+      <StudentMasteryCards
+        studentFirstName={student.first_name}
+        gradeLevel={student.grade_level}
+        skills={skills}
+        studentSkills={studentSkills}
+        sessions={sessions}
+        grades={grades}
+      />
 
       {/* Today's lessons -------------------------------------------------- */}
       <section className="animate-fade-up mt-8" style={{ animationDelay: '80ms' }}>

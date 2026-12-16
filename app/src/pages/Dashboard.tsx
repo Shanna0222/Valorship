@@ -19,6 +19,7 @@ import ProgressOverview from '../components/ProgressOverview';
 import { RecommendationsQueue } from '../components/RecommendationsQueue';
 import { BadgeShelf } from '../components/BadgeShelf';
 import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
+import MasteryEngine from '../components/MasteryEngine';
 import type { Skill } from '../lib/types';
 
 interface Stats {
@@ -201,6 +202,7 @@ export default function Dashboard() {
                 skills={skills}
                 refreshKey={progressRefresh}
               />
+              <MasteryEngine student={currentStudent} skills={skills} refreshKey={progressRefresh} />
               <div id="recommendations-queue" className="scroll-mt-24">
                 <RecommendationsQueue
                   student={currentStudent}
