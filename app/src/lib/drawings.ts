@@ -47,7 +47,14 @@ export interface DrawingArchiveRecord {
 }
 
 const ARCHIVE_PREFIX = 'valorship.answer-drawings.v1.';
-const ARCHIVE_LIMIT = 30;
+const ARCHIVE_LIMIT = 12;
+/**
+ * Hard byte cap for the same-device archive. localStorage quota is only
+ * ~5 MB total and is SHARED with answer autosaves — an uncapped archive
+ * of PNG data URLs filled it and silently broke saving (Dec 16).
+ * Answers outrank old drawings, always.
+ */
+const ARCHIVE_MAX_BYTES = 1_200_000;
 
 function archiveKey(studentId: string): string {
   return `${ARCHIVE_PREFIX}${studentId}`;
@@ -64,15 +71,37 @@ export function loadDrawingArchive(studentId: string): DrawingArchiveRecord[] {
   }
 }
 
-/** Keep a same-device copy of every sent drawing (newest first, capped). */
+/** Keep a same-device copy of sent drawings (newest first, byte-capped). */
 export function archiveDrawings(record: DrawingArchiveRecord): void {
   if (record.drawings.length === 0) return;
+  const existing = loadDrawingArchive(record.studentId).filter((r) => r.id !== record.id);
+  let next = [record, ...existing].slice(0, ARCHIVE_LIMIT);
+  // Drop oldest records until the archive fits its byte budget.
+  while (next.length > 1 && JSON.stringify(next).length > ARCHIVE_MAX_BYTES) {
+    next = next.slice(0, -1);
+  }
+  // Even a single record must not blow the budget (many drawings): keep
+  // its newest drawings only. The DB copy, once schema runs, is complete.
+  if (JSON.stringify(next).length > ARCHIVE_MAX_BYTES && next[0]) {
+    const trimmed = { ...next[0], drawings: [...next[0].drawings] };
+    while (
+      trimmed.drawings.length > 1 &&
+      JSON.stringify([trimmed]).length > ARCHIVE_MAX_BYTES
+    ) {
+      trimmed.drawings = trimmed.drawings.slice(1);
+    }
+    next = [trimmed];
+  }
   try {
-    const existing = loadDrawingArchive(record.studentId).filter((r) => r.id !== record.id);
-    const next = [record, ...existing].slice(0, ARCHIVE_LIMIT);
     window.localStorage.setItem(archiveKey(record.studentId), JSON.stringify(next));
   } catch {
-    /* quota — drawings in the DB (once schema runs) are unaffected */
+    // Quota: shed everything except this record and retry once. If even
+    // that fails, give up quietly — never evict answer autosaves for art.
+    try {
+      window.localStorage.setItem(archiveKey(record.studentId), JSON.stringify([record]));
+    } catch {
+      /* drawings in the DB (once schema runs) are unaffected */
+    }
   }
 }
 
