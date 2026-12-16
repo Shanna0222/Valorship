@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import StudentSwitcher from './StudentSwitcher';
+import AskTeacher from './teacher/AskTeacher';
+import { loadVoiceURI } from '../lib/speech';
 import { usePortal } from '../context/PortalContext';
 import { useStudentContext } from '../context/StudentContext';
 import {
@@ -40,6 +42,21 @@ export default function Layout() {
   const { isStudentPortal, setPortal, hasPin, verifyPin } = usePortal();
   const { selectedStudent } = useStudentContext();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Always-visible "Ask the Teacher" safety net. This lives in Layout —
+  // not in the Teacher/StudentHome pages or their tabs — so it renders on
+  // every /teacher and /student screen regardless of page loading state,
+  // tab state, or early returns inside those pages. Context-rich inline
+  // Ask buttons still exist on lessons/questions; this floating one uses
+  // a generic context (askTeacher fallbacks handle no skill/question).
+  // Friday Test tab keeps test guardrails (wording/definitions only).
+  const showAskTeacher =
+    location.pathname === '/teacher' || location.pathname === '/student';
+  const askMode =
+    new URLSearchParams(location.search).get('tab') === 'friday'
+      ? ('friday-test' as const)
+      : ('lesson' as const);
   const [pinOpen, setPinOpen] = useState(false);
   const [pin, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -202,6 +219,25 @@ export default function Layout() {
           </p>
         </footer>
       </div>
+
+      {/* Always-visible Ask the Teacher (see showAskTeacher above) ------- */}
+      {showAskTeacher && (
+        <AskTeacher
+          variant="floating"
+          voiceURI={loadVoiceURI()}
+          context={{
+            parentId: user?.id ?? '',
+            studentId: selectedStudent?.id ?? '',
+            studentName: selectedStudent?.first_name ?? 'friend',
+            skill: null,
+            lesson: null,
+            question: null,
+            mode: askMode,
+            attempts: 0,
+            completed: false,
+          }}
+        />
+      )}
 
       {/* Parent PIN gate (kid-lock) --------------------------------------- */}
       {pinOpen && (
