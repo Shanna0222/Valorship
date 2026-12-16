@@ -2,6 +2,14 @@
    Teacher voice: free, built-in browser read-aloud (speechSynthesis).
    No API key, no cost, works offline once voices are installed. Every
    function degrades gracefully on browsers without speech support.
+
+   Voice choice: the parent/student can pick a teacher voice *style*
+   (warm female, calm male, deeper male, gentle, clear and steady) or a
+   specific voice installed on the device. Styles pick the best matching
+   device voice automatically — a male style uses a real male voice when
+   the device has one, and otherwise lowers the available voice so a male
+   option still exists on devices that ship only female voices.
+   See docs/teacher-voice.md for the teacher tone standard.
 --------------------------------------------------------------------------- */
 
 export const AUTO_READ_KEY = 'valorship.autoReadTeacher';
@@ -21,7 +29,7 @@ export function getEnglishVoices(): SpeechSynthesisVoice[] {
   return window.speechSynthesis
     .getVoices()
     .filter((voice) => voice.lang.toLowerCase().startsWith('en'))
-    .sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+    .sort((a, b) => qualityScore(b) - qualityScore(a) || a.name.localeCompare(b.name));
 }
 
 /** Subscribe to voice-list changes (voices often load asynchronously). */
@@ -31,7 +39,7 @@ export function onVoicesChanged(callback: () => void): () => void {
   return () => window.speechSynthesis.removeEventListener('voiceschanged', callback);
 }
 
-const WARM_FEMALE_NAMES = [
+const FEMALE_NAMES = [
   'samantha',
   'karen',
   'moira',
@@ -55,23 +63,218 @@ const WARM_FEMALE_NAMES = [
   'veena',
   'lekha',
   'heera',
+  'hazel',
+  'helen',
+  'linda',
+  'heather',
+  'julie',
+  'sarah',
+  'laura',
+  'michelle',
+  'emily',
+  'anna',
+  'kate',
+  'stephanie',
+  'victoria',
+  'joana',
+  'luciana',
   'google us english',
   'microsoft aria',
   'microsoft jenny',
   'microsoft zira',
 ];
 
-function voiceScore(voice: SpeechSynthesisVoice): number {
+const MALE_NAMES = [
+  'david',
+  'daniel',
+  'alex',
+  'fred',
+  'guy',
+  'christopher',
+  'eric',
+  'brian',
+  'matthew',
+  'justin',
+  'joey',
+  'russell',
+  'arthur',
+  'george',
+  'ryan',
+  'thomas',
+  'oliver',
+  'james',
+  'john',
+  'mark',
+  'paul',
+  'steve',
+  'bruce',
+  'albert',
+  'ralph',
+  'aaron',
+  'gordon',
+  'rishi',
+  'tom',
+  'andrew',
+  'roger',
+  'steffan',
+  'davis',
+  'tony',
+  'jason',
+  'narrator',
+  'google uk english male',
+  'microsoft david',
+  'microsoft guy',
+  'microsoft christopher',
+  'microsoft eric',
+  'microsoft brian',
+  'microsoft ryan',
+  'microsoft andrew',
+];
+
+export type VoiceGender = 'female' | 'male' | 'unknown';
+
+/** Best-effort gender of a device voice, from its name. */
+export function voiceGender(voice: SpeechSynthesisVoice): VoiceGender {
+  const name = voice.name.toLowerCase();
+  if (name.includes('female') || name.includes('woman')) return 'female';
+  if (name.includes('male') || name.includes(' man')) return 'male';
+  if (FEMALE_NAMES.some((female) => name.includes(female))) return 'female';
+  if (MALE_NAMES.some((male) => name.includes(male))) return 'male';
+  return 'unknown';
+}
+
+/** Picker label that says plainly whether a device voice is female or male. */
+export function voiceLabel(voice: SpeechSynthesisVoice): string {
+  const gender = voiceGender(voice);
+  const prefix = gender === 'female' ? 'Female — ' : gender === 'male' ? 'Male — ' : '';
+  return `${prefix}${voice.name} (${voice.lang})`;
+}
+
+export function deviceHasMaleVoice(voices: SpeechSynthesisVoice[]): boolean {
+  return voices.some((voice) => voiceGender(voice) === 'male');
+}
+
+/** How good a voice sounds, regardless of gender. */
+function qualityScore(voice: SpeechSynthesisVoice): number {
   const name = voice.name.toLowerCase();
   let score = 0;
-  if (WARM_FEMALE_NAMES.some((warm) => name.includes(warm))) score += 40;
-  if (name.includes('female') || name.includes('woman')) score += 25;
   if (voice.lang.toLowerCase() === 'en-us') score += 12;
   else if (voice.lang.toLowerCase().startsWith('en')) score += 6;
   if (name.includes('natural') || name.includes('neural') || name.includes('premium')) score += 10;
   if (voice.default) score += 4;
-  if (name.includes('male') && !name.includes('female')) score -= 20;
   return score;
+}
+
+/** Auto choice score: quality, preferring a warm female teacher voice. */
+function voiceScore(voice: SpeechSynthesisVoice): number {
+  const name = voice.name.toLowerCase();
+  let score = qualityScore(voice);
+  if (FEMALE_NAMES.some((warm) => name.includes(warm))) score += 40;
+  if (voiceGender(voice) === 'female') score += 25;
+  if (voiceGender(voice) === 'male') score -= 20;
+  return score;
+}
+
+export interface TeacherVoiceProfile {
+  /** Stored selection value, e.g. "profile:male-calm". */
+  id: string;
+  label: string;
+  gender: 'female' | 'male' | 'auto';
+  pitch: number;
+  rate: number;
+  /** Pitch used when no voice of the wanted gender exists on the device. */
+  fallbackPitch?: number;
+}
+
+export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
+  {
+    id: 'profile:female-warm',
+    label: 'Female teacher — warm and calm',
+    gender: 'female',
+    pitch: 1.02,
+    rate: 0.95,
+  },
+  {
+    id: 'profile:female-gentle',
+    label: 'Female teacher — gentle and slower',
+    gender: 'female',
+    pitch: 1.08,
+    rate: 0.9,
+  },
+  {
+    id: 'profile:male-calm',
+    label: 'Male teacher — calm and steady',
+    gender: 'male',
+    pitch: 0.95,
+    rate: 0.93,
+    fallbackPitch: 0.78,
+  },
+  {
+    id: 'profile:male-deep',
+    label: 'Male teacher — deeper voice',
+    gender: 'male',
+    pitch: 0.82,
+    rate: 0.92,
+    fallbackPitch: 0.68,
+  },
+  {
+    id: 'profile:clear-steady',
+    label: 'Clear and steady — easy to follow',
+    gender: 'auto',
+    pitch: 0.98,
+    rate: 0.88,
+  },
+];
+
+export interface ResolvedVoice {
+  voice: SpeechSynthesisVoice | null;
+  pitch: number;
+  rate: number;
+}
+
+/**
+ * Resolve a stored selection (empty = auto, "profile:..." = a voice style,
+ * anything else = a specific device voice URI) to a voice plus pitch/rate.
+ */
+export function resolveVoice(
+  voices: SpeechSynthesisVoice[],
+  selection?: string | null,
+): ResolvedVoice {
+  const fallback: ResolvedVoice = { voice: null, pitch: 1, rate: 0.95 };
+  if (voices.length === 0) return fallback;
+
+  const profile = TEACHER_VOICE_PROFILES.find((p) => p.id === selection);
+  if (profile) {
+    if (profile.gender === 'auto') {
+      const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
+      return { voice, pitch: profile.pitch, rate: profile.rate };
+    }
+    const matching = voices
+      .filter((voice) => voiceGender(voice) === profile.gender)
+      .sort((a, b) => qualityScore(b) - qualityScore(a));
+    if (matching.length > 0) {
+      return { voice: matching[0], pitch: profile.pitch, rate: profile.rate };
+    }
+    // No voice of that gender on this device: lower/raise the best
+    // available voice so the style still sounds different.
+    const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
+    return { voice, pitch: profile.fallbackPitch ?? profile.pitch, rate: profile.rate };
+  }
+
+  if (selection) {
+    const chosen = voices.find((voice) => voice.voiceURI === selection);
+    if (chosen) {
+      const gender = voiceGender(chosen);
+      return {
+        voice: chosen,
+        pitch: gender === 'male' ? 0.95 : gender === 'female' ? 1.02 : 1,
+        rate: 0.95,
+      };
+    }
+  }
+
+  const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
+  return { voice, pitch: 1.02, rate: 0.95 };
 }
 
 /** The chosen voice, or the warmest English voice available. */
@@ -79,12 +282,7 @@ export function pickVoice(
   voices: SpeechSynthesisVoice[],
   preferredURI?: string | null,
 ): SpeechSynthesisVoice | null {
-  if (voices.length === 0) return null;
-  if (preferredURI) {
-    const chosen = voices.find((voice) => voice.voiceURI === preferredURI);
-    if (chosen) return chosen;
-  }
-  return [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
+  return resolveVoice(voices, preferredURI).voice;
 }
 
 /** Turn written math/symbols into words a voice can say naturally. */
@@ -135,7 +333,8 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
 
   stopSpeaking();
   const generation = ++speechGeneration;
-  const voice = pickVoice(getEnglishVoices(), options.voiceURI);
+  const resolved = resolveVoice(getEnglishVoices(), options.voiceURI);
+  const voice = resolved.voice;
 
   const chunks = cleaned
     .split(/(?<=[.!?])\s+/)
@@ -157,8 +356,8 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
     } else {
       utterance.lang = 'en-US';
     }
-    utterance.rate = options.rate ?? 0.95;
-    utterance.pitch = options.pitch ?? 1.05;
+    utterance.rate = options.rate ?? resolved.rate;
+    utterance.pitch = options.pitch ?? resolved.pitch;
     utterance.volume = 1;
     utterance.onend = finishOne;
     utterance.onerror = finishOne;

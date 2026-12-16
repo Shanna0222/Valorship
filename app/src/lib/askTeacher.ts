@@ -169,12 +169,12 @@ const COMMON_TERMS: Record<string, string> = {
   numerator: 'the top number of a fraction — how many parts you have',
   denominator: 'the bottom number of a fraction — how many equal parts the whole is cut into',
   equal: 'exactly the same amount',
-  estimate: 'a smart guess that is close to the real answer',
+  estimate: 'a reasonable judgment about an amount, based on what you know',
   round: 'to change a number to the nearest neat number, like 47 rounds to 50',
   perimeter: 'the distance all the way around a shape',
   area: 'how much flat space a shape covers',
   'main idea': 'what a text is mostly about',
-  inference: 'a smart guess you make from clues in the text',
+  inference: 'a conclusion you reach by combining clues in the text with what you already know',
   evidence: 'clues or proof that support an idea',
   vocabulary: 'the words you know and what they mean',
   synonym: 'a word that means almost the same as another word',
@@ -270,10 +270,10 @@ function similarMathExample(p: MathProblem): string[] {
     const each = Math.max(2, Math.min(9, Math.round(p.a / Math.max(1, p.b)) - 1 || 3));
     const total = b * each;
     return [
-      `Watch a twin problem: ${total} ÷ ${b}.`,
+      `Let's work through a similar problem together: ${total} ÷ ${b}.`,
       `Picture ${b} empty circles. Share ${total} dots one at a time, round and round, until they are gone.`,
       `Each circle ends with ${each} dots, so ${total} ÷ ${b} = ${each}.`,
-      `Now do the same sharing with your numbers.`,
+      `Now try the same sharing with your numbers. Take your time.`,
     ];
   }
   const ex: MathProblem = { a, op: p.op, b };
@@ -281,23 +281,23 @@ function similarMathExample(p: MathProblem): string[] {
   if (p.op === '×') {
     const counts = Array.from({ length: a }, (_, i) => fmtNum(b * (i + 1))).join(', ');
     return [
-      `Watch a twin problem: ${a} × ${b}.`,
+      `Let's work through a similar problem together: ${a} × ${b}.`,
       `That means ${a} groups of ${b}. Skip-count by ${b}, ${a} times: ${counts}.`,
       `So ${a} × ${b} = ${fmtNum(result)}.`,
-      `Now skip-count the same way for your problem — or draw the groups on the drawing board.`,
+      `Now try the same skip-counting with your problem, or draw the groups on the drawing board.`,
     ];
   }
   if (p.op === '+') {
     return [
-      `Watch a twin problem: ${a} + ${b}.`,
+      `Let's work through a similar problem together: ${a} + ${b}.`,
       `Start at ${a} on a number line and hop forward ${b} more: you land on ${fmtNum(result)}.`,
-      `So ${a} + ${b} = ${fmtNum(result)}. Now hop the same way with your numbers.`,
+      `So ${a} + ${b} = ${fmtNum(result)}. Now count on the same way with your numbers.`,
     ];
   }
   return [
-    `Watch a twin problem: ${a} − ${b}.`,
+    `Let's work through a similar problem together: ${a} − ${b}.`,
     `Start at ${a} and hop backward ${b}: you land on ${fmtNum(result)}.`,
-    `So ${a} − ${b} = ${fmtNum(result)}. Now hop backward the same way with your numbers.`,
+    `So ${a} − ${b} = ${fmtNum(result)}. Now count back the same way with your numbers.`,
   ];
 }
 
@@ -360,12 +360,12 @@ function clarifyWording(ctx: AskContext): HelpAnswer {
     lines.push('Read the question slowly one more time. Find the words that tell you what to do — like find, choose, or how many.');
   }
   if (ctx.question?.passage) {
-    lines.push('The answer is hiding in the passage above the question. Reread the passage and look for the part that talks about this.');
+    lines.push('The passage above the question contains the information you need. Reread it and look for the part that discusses this.');
   }
   const words = askableWords(ctx).slice(0, 3);
   words.forEach((w) => lines.push(`“${w.word}” means: ${w.definition}.`));
-  lines.push('It is a test, so I can explain the words but not help toward the answer. You have got this — use what you learned this week.');
-  return { title: 'Let me explain the question', lines };
+  lines.push('Because this is a test, I can explain the wording and the words, but I cannot help you toward the answer. Use what you learned this week, and take your time.');
+  return { title: 'Understanding the question', lines };
 }
 
 export function explainAnotherWay(ctx: AskContext): HelpAnswer {
@@ -375,7 +375,7 @@ export function explainAnotherWay(ctx: AskContext): HelpAnswer {
   const math = ctx.question ? parseMath(ctx.question.prompt) : null;
   const topicText = `${ctx.skill?.name ?? ''} ${ctx.skill?.domain ?? ''} ${ctx.lesson?.strategyName ?? ''} ${ctx.question?.prompt ?? ''}`;
   const analogy = ANALOGIES.find((a) => a.match.test(topicText));
-  lines.push(`Of course, ${name} — let's look at it a different way.`);
+  lines.push(`Certainly, ${name}. Let's look at it from a different angle.`);
   if (analogy) lines.push(analogy.text);
 
   if (math && ctx.question) {
@@ -385,10 +385,10 @@ export function explainAnotherWay(ctx: AskContext): HelpAnswer {
     } else if (math.op === '÷') {
       lines.push(`Your problem, ${math.a} ÷ ${math.b}, means sharing ${math.a} things equally into ${math.b} groups.`);
       lines.push(`Draw ${math.b} circles and deal dots one at a time, round and round, until all ${math.a} are shared. The dots in one circle are the answer.`);
-      lines.push(`Check trick: division and multiplication are partners. Ask yourself, “${math.b} times what makes ${math.a}?”`);
+      lines.push(`A useful check: division and multiplication are partners. Ask yourself, “${math.b} times what makes ${math.a}?”`);
     } else if (math.op === '+') {
       lines.push(`Your problem, ${math.a} + ${math.b}, means starting with ${math.a} and joining ${math.b} more.`);
-      lines.push(`Try counting on: start at the bigger number and count up the smaller number of hops. The drawing board makes a great number line.`);
+      lines.push(`Try counting on: start at the bigger number and count up the smaller number of hops. The drawing board can serve as a number line.`);
     } else {
       lines.push(`Your problem, ${math.a} − ${math.b}, means starting with ${math.a} and taking ${math.b} away.`);
       lines.push(`Try counting back from ${math.a}, or count up from ${math.b} to ${math.a} — the hops you count are the difference.`);
@@ -411,10 +411,10 @@ export function explainAnotherWay(ctx: AskContext): HelpAnswer {
     }
   } else if (ctx.skill) {
     lines.push(`Today's skill is “${ctx.skill.name}.” ${ctx.skill.teaching_objective ?? ''}`.trim());
-    lines.push('Break it into tiny pieces: what do you already know, and what is the very first small step?');
+    lines.push("Let's break it into smaller parts. What do you already know, and what is the first step?");
   } else {
-    lines.push(`Hi ${ctx.studentName}! Pick a lesson or a question, then tap Ask the Teacher and I will explain it another way, show an example, or give you a hint.`);
-    lines.push('You can also type your own question below — no question is too small.');
+    lines.push(`Hello, ${ctx.studentName}. Choose a lesson or a question, then tap Ask the Teacher and I will explain it another way, show an example, or offer a hint.`);
+    lines.push('You may also type your own question below.');
   }
   if (ctx.completed && ctx.question) {
     lines.push(`Full explanation: the answer is ${ctx.question.answer}${ctx.question.unit ? ` ${ctx.question.unit}` : ''}. ${ctx.question.explanation}`);
@@ -432,17 +432,17 @@ export function showExample(ctx: AskContext): HelpAnswer {
     const ex =
       ctx.lesson.workedExamples.find((e) => e.problem !== ctx.question?.prompt) ??
       ctx.lesson.workedExamples[0];
-    lines.push(`Watch me do one just like yours: ${ex.problem}`);
+    lines.push(`Let's work through a similar example together: ${ex.problem}`);
     ex.steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
-    lines.push(`Answer: ${ex.answer}. Now try yours the same way, step by step.`);
+    lines.push(`Answer: ${ex.answer}. Now try yours the same way, one step at a time.`);
   } else if (ctx.lesson && ctx.lesson.facts.length) {
     const fact = ctx.lesson.facts[0];
     lines.push(`Here is an example from the lesson: ${fact.example}`);
     if (fact.nonExample) lines.push(`And this would NOT count: ${fact.nonExample}`);
     lines.push('Compare your question to that example — what is the same, and what is different?');
   } else {
-    lines.push('Let me show the idea with a tiny example, then you try the real one.');
-    lines.push('First, say what the question is asking in your own words. Then do one small step at a time, checking each step before the next.');
+    lines.push("Let's look at a smaller example first, then you can try your question.");
+    lines.push('First, say what the question is asking in your own words. Then take one step at a time, checking each step before moving to the next.');
   }
   if (ctx.completed && ctx.question) {
     lines.push(`For your question, the answer is ${ctx.question.answer}. ${ctx.question.explanation}`);
@@ -461,49 +461,49 @@ export function progressiveHint(ctx: AskContext, level: number): HelpAnswer {
     if (math) {
       lines.push(
         math.op === '×'
-          ? `Bigger hint: draw ${math.a} groups on the drawing board and put ${math.b} dots in each group. Count the dots group by group.`
+          ? `Here is a more specific hint: draw ${math.a} groups on the drawing board and put ${math.b} dots in each group. Count the dots group by group.`
           : math.op === '÷'
-            ? `Bigger hint: draw ${math.b} circles and share ${math.a} dots one at a time. Or think: ${math.b} times what makes ${math.a}?`
+            ? `Here is a more specific hint: draw ${math.b} circles and share ${math.a} dots one at a time. Or think: ${math.b} times what makes ${math.a}?`
             : math.op === '+'
-              ? `Bigger hint: start at ${Math.max(math.a, math.b)} and count on ${Math.min(math.a, math.b)} hops.`
-              : `Bigger hint: count up from ${math.b} to ${math.a} — the number of hops is your answer.`,
+              ? `Here is a more specific hint: start at ${Math.max(math.a, math.b)} and count on ${Math.min(math.a, math.b)} hops.`
+              : `Here is a more specific hint: count up from ${math.b} to ${math.a} — the number of hops is your answer.`,
       );
     } else if (ctx.lesson) {
-      lines.push(`Bigger hint: use our strategy, “${ctx.lesson.strategyName}.” First step: ${ctx.lesson.teachSteps[0] ?? 'look back at the key facts.'}`);
+      lines.push(`Here is a more specific hint: use our strategy, “${ctx.lesson.strategyName}.” First step: ${ctx.lesson.teachSteps[0] ?? 'look back at the key facts.'}`);
       const fact = ctx.lesson.facts[0];
       if (fact) lines.push(`Remember this example from the lesson: ${fact.example}`);
     } else {
-      lines.push('Bigger hint: break the question into two tiny pieces and solve the first piece only.');
+      lines.push('Here is a more specific hint: break the question into two smaller parts and solve the first part only.');
     }
   } else {
     if (math && !ctx.completed) {
       // Almost there: do all but the last step.
       if (math.op === '×' && math.a > 1) {
         const counts = Array.from({ length: math.a - 1 }, (_, i) => fmtNum(math.b * (i + 1))).join(', ');
-        lines.push(`Almost there: skip-counting by ${math.b} goes ${counts}, … — one more count of ${math.b} lands on your answer.`);
+        lines.push(`You are close. Skip-counting by ${math.b} goes ${counts}, … — one more count of ${math.b} lands on your answer.`);
       } else if (math.op === '÷') {
-        lines.push(`Almost there: keep sharing into ${math.b} circles. When every dot is dealt, count just one circle — that count is the answer.`);
+        lines.push(`You are close. Keep sharing into ${math.b} circles. When every dot is dealt, count just one circle — that count is the answer.`);
       } else {
-        lines.push('Almost there: you are one small step away. Do the last hop carefully and say the number you land on.');
+        lines.push('You are close — one step remains. Count carefully and say the number you land on.');
       }
     } else if (q?.kind === 'choice' && q.choices && q.choices.length > 2) {
       const wrong = q.choices.find((c) => c !== q.answer);
       lines.push(
         wrong
-          ? `Almost there: you can cross out “${wrong}” — it does not fit what the lesson taught. Now choose between the rest.`
-          : 'Almost there: cross out the choice that does not match the lesson, then pick the best fit.',
+          ? `You are close. You can cross out “${wrong}” — it does not fit what the lesson taught. Now choose between the rest.`
+          : 'You are close. Cross out the choice that does not match the lesson, then choose the best fit.',
       );
     } else if (ctx.lesson?.facts.length) {
       const fact = ctx.lesson.facts[0];
-      lines.push(`Almost there: the lesson said “${fact.term}” is ${fact.definition}. Which answer matches that?`);
+      lines.push(`You are close. The lesson said “${fact.term}” is ${fact.definition}. Which answer matches that?`);
     } else {
-      lines.push('Almost there: say your best guess out loud and check it against the question one more time.');
+      lines.push('You are close. Say your best answer aloud and check it against the question once more.');
     }
   }
   if (ctx.completed && q) {
     lines.push(`The answer is ${q.answer}. ${q.explanation}`);
   }
-  return { title: level <= 1 ? "Here's a hint" : level === 2 ? 'A bigger hint' : 'Almost there', lines: guardAnswer(lines, ctx) };
+  return { title: level <= 1 ? 'A hint to get started' : level === 2 ? 'A more specific hint' : 'One more step', lines: guardAnswer(lines, ctx) };
 }
 
 export function defineWord(ctx: AskContext, word: string): HelpAnswer {
@@ -512,7 +512,7 @@ export function defineWord(ctx: AskContext, word: string): HelpAnswer {
   const fact = ctx.lesson?.facts.find((f) => normalize(f.term) === normalize(word));
   const lines = definition
     ? [`“${word}” means: ${definition}.`]
-    : [`Good question! I don't have a simple definition for “${word}” in this lesson. Try reading the sentence around it — the nearby words are clues. You can also ask your parent.`];
+    : [`That word is not defined in this lesson. Read the sentence around it carefully — the nearby words may give you clues. You may also ask your parent.`];
   if (fact?.example) lines.push(`Example: ${fact.example}`);
   if (fact?.nonExample) lines.push(`Not an example: ${fact.nonExample}`);
   return { title: `What does “${word}” mean?`, lines: guardAnswer(lines, ctx) };
@@ -534,9 +534,9 @@ export function answerFreeText(ctx: AskContext, rawText: string): HelpAnswer {
   if (/\b(answer|just tell me|give me the)\b/.test(lower) && ctx.question && !ctx.completed) {
     if (ctx.mode === 'friday-test') {
       return {
-        title: 'Good asking!',
+        title: 'Understanding the test question',
         lines: [
-          `I can't give answers during the Friday Test, ${name} — that is how we find out what stuck.`,
+          `I cannot give answers during the Friday Test, ${name}. The test shows what you have learned so far.`,
           'But I can explain what the question is asking or what a word means. Tap one of those buttons.',
         ],
       };
@@ -545,9 +545,9 @@ export function answerFreeText(ctx: AskContext, rawText: string): HelpAnswer {
       title: "Let's get there together",
       lines: guardAnswer(
         [
-          `I won't just hand you the answer, ${name} — your brain grows by figuring it out. But I will walk with you.`,
+          `I will not give you the answer just yet, ${name}, because working through it yourself is how understanding develops. I will guide you through the steps.`,
           ctx.question.hint ? `Start here: ${ctx.question.hint}` : 'Start by saying what the question asks, in your own words.',
-          'Tap “I\'m stuck — hint please” for the next step, or “Show me an example” to watch a twin problem.',
+          'Tap “I\'m stuck — hint please” for the next step, or “Show me an example” to work through a similar problem.',
         ],
         ctx,
       ),
@@ -610,7 +610,7 @@ export function answerFreeText(ctx: AskContext, rawText: string): HelpAnswer {
 
   const best = candidates.sort((a, b) => b.score - a.score)[0];
   if (best && best.score > 0) {
-    const lines = [`Great question, ${name}!`, ...best.lines];
+    const lines = [`That is a thoughtful question, ${name}.`, ...best.lines];
     if (ctx.question && !ctx.completed) {
       lines.push('Now use that idea on your question — what is your first step?');
     }
@@ -622,7 +622,7 @@ export function answerFreeText(ctx: AskContext, rawText: string): HelpAnswer {
 
   // Fallback: encouraging + relevant lesson section + ask parent.
   const lines = [
-    `That is a really good question, ${name} — asking is how scientists and readers learn.`,
+    `Thank you for asking, ${name}. Questions help us find exactly where the confusion is.`,
   ];
   if (ctx.lesson) {
     lines.push(`The part of today's lesson closest to your question is our strategy, “${ctx.lesson.strategyName}”: ${ctx.lesson.teachSteps[0] ?? ctx.lesson.goal}`);
@@ -630,7 +630,7 @@ export function answerFreeText(ctx: AskContext, rawText: string): HelpAnswer {
   } else if (ctx.skill) {
     lines.push(`Today's skill is “${ctx.skill.name}.” ${ctx.skill.teaching_objective ?? ''}`.trim());
   }
-  lines.push('Try tapping “Explain it another way” or “Show me an example.” If it still does not click, ask your parent — they can see the questions you asked and help you next.');
+  lines.push('Try tapping “Explain it another way” or “Show me an example.” If it is still unclear, ask your parent — they can see the questions you asked and help you next.');
   return { title: 'Teacher answer', lines: guardAnswer(lines, ctx) };
 }
 
