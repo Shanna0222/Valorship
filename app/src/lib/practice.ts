@@ -1,6 +1,6 @@
 import type { Skill } from './types';
 import { gradeNumber } from './teacher';
-import { getTaughtFacts, type LessonFact } from './lessons';
+import { getTaughtFacts, type LessonFact, type LessonVisualSpec } from './lessons';
 import { courseSkillByCode } from './courseCatalog';
 
 /* ---------------------------------------------------------------------------
@@ -36,6 +36,8 @@ export interface PracticeQuestion {
   speakText?: string;
   hint: string;
   explanation: string;
+  /** Picture example shown above the prompt (e.g. the map to read). */
+  visual?: LessonVisualSpec;
 }
 
 /* Small random helpers ----------------------------------------------------- */
@@ -1285,6 +1287,39 @@ function typingSet(skill: Skill, count: number): PracticeQuestion[] {
  * Questions are unique by prompt; the fallback tops the set up if a bank
  * runs dry, so every catalog skill produces a full set.
  */
+const MAP_VISUAL: LessonVisualSpec = {
+  kind: 'map',
+  caption: 'Use the map picture: check the map key and the compass rose (N up, E right, S down, W left).',
+};
+
+/** Picture questions read straight off the taught Valor Valley map. */
+function mapPictureQuestions(): PracticeQuestion[] {
+  const mk = (prompt: string, answer: string, distractors: string[], hint: string, explanation: string) =>
+    ({ ...choiceQ(prompt, answer, distractors, hint, explanation), visual: MAP_VISUAL });
+  return [
+    mk('👀 Look at the map. What direction is the capital, Valor City, from the Blue River?',
+      'northeast', ['southwest', 'northwest', 'southeast'],
+      'Gold star = capital. It is up (north) and right (east) of the river.',
+      'Valor City is up and to the right of the Blue River — northeast.'),
+    mk('👀 Look at the map. Which town is west of the Blue River?',
+      'Pine Town', ['Sunny Village', 'Bridge Town', 'Valor City'],
+      'West is to the left on the compass rose.',
+      'Pine Town sits on the left (west) side of the river.'),
+    mk('👀 Look at the map. The Blue River flows into which body of water?',
+      'Lake Hope', ['the ocean', 'Pine Forest', 'Valor City'],
+      'Follow the blue line down to where it ends.',
+      'The Blue River winds down and ends at Lake Hope in the southwest.'),
+    mk('👀 Look at the map. Sunny Village is in which corner of the map?',
+      'southeast', ['northwest', 'northeast', 'southwest'],
+      'Bottom is south, right is east.',
+      'Sunny Village is bottom-right — the southeast.'),
+    mk('👀 Look at the map key. What does the gold star stand for?',
+      'capital city', ['a town', 'a river', 'a mountain'],
+      'Key first, every time.',
+      'The map key says a gold star means capital city — Valor City.'),
+  ];
+}
+
 export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[] {
   const grade = gradeNumber(skill.grade_band);
   const questions: PracticeQuestion[] = [];
@@ -1299,7 +1334,14 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
     questions.push(...typingSet(skill, count));
   } else if (skill.subject !== 'Math') {
     // Content subjects: questions come only from the lesson's taught facts.
-    questions.push(...taughtFactsSet(skill, count));
+    const text = `${skill.name} ${skill.domain ?? ''}`.toLowerCase();
+    if (skill.subject === 'Social Studies' && /(map|compass|direction|symbol|geography)/.test(text) && !text.includes('landform')) {
+      // Picture-first: half the set is read off the taught map itself.
+      questions.push(...mapPictureQuestions());
+      questions.push(...taughtFactsSet(skill, count));
+    } else {
+      questions.push(...taughtFactsSet(skill, count));
+    }
   }
 
   while (questions.length < count && guard < count * 30) {
@@ -1318,6 +1360,7 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
     questions.push(candidate);
   }
 
+  if (questions.length > count) questions.length = count;
   while (questions.length < count) {
     const candidate = fallbackQuestion(skill, fallbackVariant++);
     if (!seen.has(candidate.prompt)) {

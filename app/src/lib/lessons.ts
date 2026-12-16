@@ -25,7 +25,16 @@ export type LessonVisualSpec =
   | { kind: 'money'; coins: { label: string; cents: number }[]; caption: string }
   | { kind: 'phonics'; word: string; highlight: string; caption: string }
   | { kind: 'sentence'; words: { text: string; label: string }[]; caption: string }
-  | { kind: 'diagram'; title: string; items: { label: string; note: string }[]; caption: string };
+  | { kind: 'diagram'; title: string; items: { label: string; note: string }[]; caption: string }
+  | { kind: 'map'; caption: string }
+  | { kind: 'cycle'; title: string; stages: { label: string; icon: string }[]; caption: string }
+  | { kind: 'foodChain'; caption: string }
+  | { kind: 'storyMap'; caption: string }
+  | { kind: 'keyboard'; caption: string }
+  | { kind: 'musicStaff'; caption: string }
+  | { kind: 'sceneLabels'; caption: string }
+  | { kind: 'movement'; caption: string }
+  | { kind: 'wordTiles'; words: string[]; caption: string };
 
 export interface LessonVocab {
   word: string;
@@ -1095,6 +1104,7 @@ function scienceLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Life cycle stages',
+      visual: { kind: 'cycle', title: '🦋 Butterfly Life Cycle', stages: [{label:'Egg',icon:'🥚'},{label:'Caterpillar',icon:'🐛'},{label:'Chrysalis',icon:'🛖'},{label:'Butterfly',icon:'🦋'}], caption: '👀 Look at the picture: egg → caterpillar → chrysalis → butterfly, then the butterfly lays eggs and the cycle repeats.' },
       guided: [
         { prompt: 'Which stage comes first in a plant life cycle: sprout or seed?', hint: 'Life starts small and grows.', answer: 'seed', explanation: 'The seed comes first, then it sprouts.' },
         { prompt: 'A caterpillar changing into a butterfly is called what?', hint: 'It is a big change in body form.', answer: 'metamorphosis', explanation: 'Metamorphosis is the big body-form change in the life cycle.' },
@@ -1174,6 +1184,7 @@ function scienceLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Energy movers',
+      visual: { kind: 'foodChain', caption: '👀 Look at the picture: sun → grass → rabbit → fox. Arrows point the way energy moves — from the food to the eater.' },
       guided: [
         { prompt: 'In the chain grass → rabbit → fox, which living thing is the producer?', hint: 'The producer makes its own food from sunlight.', answer: 'grass', explanation: 'Grass makes its own food, so it is the producer that starts the chain.' },
         { prompt: 'Is a deer that eats leaves a herbivore or a carnivore?', hint: 'Herb- means plant.', answer: 'herbivore', explanation: 'Herbivores eat only plants.' },
@@ -1213,6 +1224,7 @@ function scienceLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'The water cycle loop',
+      visual: { kind: 'cycle', title: '💧 The Water Cycle', stages: [{label:'Evaporation',icon:'☀️'},{label:'Condensation',icon:'☁️'},{label:'Precipitation',icon:'🌧️'},{label:'Collection',icon:'🏞️'}], caption: '👀 Look at the picture: the sun lifts water up (evaporation), clouds form (condensation), rain falls (precipitation), water collects in lakes and rivers — then it repeats.' },
       guided: [
         { prompt: 'A wet sidewalk dries in the sun. Which process is that?', hint: 'Liquid water becoming invisible vapor…', answer: 'evaporation', explanation: 'The sun’s heat evaporates the water into vapor.' },
         { prompt: 'Snow falling from a cloud is which part of the cycle?', hint: 'Water falling to Earth…', answer: 'precipitation', explanation: 'Rain, snow, sleet, and hail are all precipitation.' },
@@ -1636,6 +1648,9 @@ function socialLesson(c: Ctx): LessonDraft {
         fact('cardinal directions', 'the four main directions: north, south, east, and west', 'north is opposite south; east is opposite west', 'up and down on a page with no compass'),
         fact('symbol', 'a picture or mark that stands for something real', 'a blue line for a river; a tent picture for a campground', 'the real river itself'),
         fact('scale', 'how map distance compares to real distance', '1 inch on the map = 10 miles in real life', 'the colors used on the map'),
+        fact('reading our example map', 'on the Valor Valley picture map, the Blue River winds from the northwest mountains down to Lake Hope in the southwest', 'the thick blue wavy line labeled Blue River', 'the dashed gold road'),
+        fact('capital on our example map', 'Valor City, marked with a gold star, is the capital and sits northeast of the Blue River', 'the gold star labeled Valor City, up and to the right of the river', 'Pine Town, the pink dot in the west'),
+        fact('directions on our example map', 'Pine Town is west of the river, Sunny Village is in the southeast, and Bridge Town is south of the capital', 'Sunny Village in the bottom-right (southeast) corner', 'the compass rose itself'),
       ],
       workedExamples: [
         {
@@ -1650,11 +1665,23 @@ function socialLesson(c: Ctx): LessonDraft {
           steps: ['Find north on the compass rose (usually up).', 'The park is in that direction from the school.', 'Travel north.'],
           answer: 'North',
         },
+        {
+          title: '👀 Look at the picture — find the river, then the capital',
+          problem: 'On the Valor Valley map below, where is the river, and what direction is the capital from the river?',
+          steps: [
+            'First find the river: follow the thick blue wavy line labeled Blue River, from the mountains down to Lake Hope.',
+            'Next check the map key: a gold star means capital city. Find the star — Valor City.',
+            'Now use the compass rose: north is up, east is right. Valor City is up and to the right of the river.',
+            'Up + right = northeast. The capital is northeast of the river.',
+          ],
+          answer: 'The capital, Valor City, is northeast of the Blue River',
+        },
       ],
-      visualTitle: 'Map tools',
+      visualTitle: 'Map of Valor Valley',
+      visual: { kind: 'map', caption: '👀 Look at the picture: the Blue River winds down to Lake Hope. The gold star is Valor City, the capital — northeast of the river. Pine Town is in the west, Sunny Village in the southeast. Check the map key and compass rose to prove it!' },
       guided: [
+        { prompt: '👀 Look at the map picture. What direction is the capital, Valor City, from the Blue River?', hint: 'Find the gold star. It is up (north) and to the right (east) of the river.', answer: 'northeast', explanation: 'Up is north and right is east, so up-and-right is northeast.' },
         { prompt: 'Which direction is opposite of east?', hint: 'Compass rose: N, S, E, W.', answer: 'west', explanation: 'East and west are opposites.' },
-        { prompt: 'What does a map key tell you?', hint: 'Symbols need decoding…', answer: 'what the symbols mean', explanation: 'The key (legend) explains every symbol on the map.' },
       ],
       mistakes: [
         { mistake: 'Guessing symbol meanings instead of checking the key.', fix: 'Key first, every time — symbols differ from map to map.' },
@@ -1693,6 +1720,7 @@ function socialLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Landforms and water',
+      visual: { kind: 'map', caption: '👀 Look at the picture: mountains in the north, the Blue River carving down to Lake Hope, flat land where the towns sit. Landforms and water decide where people build.' },
       guided: [
         { prompt: 'Land completely surrounded by water is called what?', hint: 'Hawaii is an example.', answer: 'island', explanation: 'An island is land surrounded on all sides by water.' },
         { prompt: 'Which is a body of water: a valley or a lake?', hint: 'One holds water surrounded by land.', answer: 'lake', explanation: 'A lake is water surrounded by land; a valley is low land.' },
@@ -2093,6 +2121,7 @@ function elaLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Reading detective tools',
+      visual: { kind: 'storyMap', caption: '👀 Look at the picture: a story map shows characters, setting, beginning, middle, and end. Retelling in this order proves you understood the story.' },
       guided: [
         { prompt: 'A passage tells how frogs jump, swim, and catch flies with sticky tongues. What is it mostly about?', hint: 'What do all the details have in common?', answer: 'how frogs move and eat', explanation: 'Jumping, swimming, and catching flies all describe how frogs move and eat — the main idea.' },
         { prompt: 'Tom shivered and pulled his coat tight. What can you infer about the weather?', hint: 'Clues + what you know about shivering.', answer: 'It is cold', explanation: 'Shivering and tightening a coat are clues that it is cold.' },
@@ -2423,13 +2452,16 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
     workedExamples,
     visualTitle: course.name,
     visual: isSpelling
-      ? {
-          kind: 'diagram',
-          title: "This week's word list",
-          items: words.map((w) => ({ label: w, note: w.split('').join(' · ') })),
-          caption: 'Study the pattern in every word. Practice will ask you to hear and spell these words.',
-        }
-      : undefined,
+      ? { kind: 'wordTiles', words, caption: '👀 Look at the picture: build every word tile by tile. Study the pattern in each word — practice will ask you to hear and spell these words.' }
+      : course.subject === 'Spanish'
+        ? { kind: 'sceneLabels', caption: '👀 Mira la foto — look at the picture! Say each Spanish label out loud and point to its picture.' }
+        : course.subject === 'Music'
+          ? { kind: 'musicStaff', caption: '👀 Look at the picture: notes climb the staff C-D-E-F-G. Higher on the staff means a higher sound.' }
+          : course.subject === 'Physical Education'
+            ? { kind: 'movement', caption: '👀 Look at the picture and move like it: stand tall, jump, land soft, repeat. Warm up first, parent nearby.' }
+            : course.subject === 'Typing & Keyboarding'
+              ? { kind: 'keyboard', caption: '👀 Look at the picture: gold keys are home row. Left hand A-S-D-F, right hand J-K-L-;. Feel the bumps on F and J without looking.' }
+              : undefined,
     guided: isSpelling
       ? [
           { prompt: `Spell the word: ${words[2] ?? words[0]} (say each letter, then check)`, hint: `Pattern reminder: ${facts[0].term} — ${facts[0].definition}.`, answer: words[2] ?? words[0], explanation: `The spelling is ${words[2] ?? words[0]}.` },

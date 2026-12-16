@@ -428,19 +428,23 @@ export function showExample(ctx: AskContext): HelpAnswer {
   const math = ctx.question ? parseMath(ctx.question.prompt) : null;
   if (math) {
     lines.push(...similarMathExample(math));
-  } else if (ctx.lesson && ctx.lesson.workedExamples.length) {
+  }
+  if (ctx.lesson?.visual?.caption) {
+    lines.push(`👀 Look at the picture in your lesson: ${ctx.lesson.visual.caption}`);
+  }
+  if (!math && ctx.lesson && ctx.lesson.workedExamples.length) {
     const ex =
       ctx.lesson.workedExamples.find((e) => e.problem !== ctx.question?.prompt) ??
       ctx.lesson.workedExamples[0];
     lines.push(`Let's work through a similar example together: ${ex.problem}`);
     ex.steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
     lines.push(`Answer: ${ex.answer}. Now try yours the same way, one step at a time.`);
-  } else if (ctx.lesson && ctx.lesson.facts.length) {
+  } else if (!math && ctx.lesson && ctx.lesson.facts.length) {
     const fact = ctx.lesson.facts[0];
     lines.push(`Here is an example from the lesson: ${fact.example}`);
     if (fact.nonExample) lines.push(`And this would NOT count: ${fact.nonExample}`);
     lines.push('Compare your question to that example — what is the same, and what is different?');
-  } else {
+  } else if (!math) {
     lines.push("Let's look at a smaller example first, then you can try your question.");
     lines.push('First, say what the question is asking in your own words. Then take one step at a time, checking each step before moving to the next.');
   }
