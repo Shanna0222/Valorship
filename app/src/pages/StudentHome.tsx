@@ -223,10 +223,7 @@ export default function StudentHome() {
         </p>
       )}
 
-      {/* Always-visible Ask the Teacher */}
-      {askContext && (
-        <AskTeacher variant="floating" voiceURI={loadVoiceURI()} context={askContext} />
-      )}
+      {/* Floating Ask the Teacher lives in Layout (always visible here). */}
     </div>
   );
 }

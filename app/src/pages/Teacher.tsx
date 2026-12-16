@@ -946,20 +946,6 @@ export default function Teacher() {
     ? skillById.get(activeSkill.next_skill_id)
     : undefined;
 
-  // Current Ask-the-Teacher context: the practice question while practicing,
-  // otherwise the lesson skill. Powers the always-visible floating button.
-  const askContext = {
-    parentId: user?.id ?? '',
-    studentId: selectedStudent ?? '',
-    studentName,
-    skill: activeSkill,
-    lesson,
-    question: phase === 'practice' ? (currentQuestion ?? null) : null,
-    mode: phase === 'practice' ? ('practice' as const) : ('lesson' as const),
-    attempts: phase === 'practice' ? attempts : 0,
-    completed: phase === 'practice' ? questionCompleted : phase === 'results',
-  };
-
   return (
     <div className="pb-24 sm:pb-20">
       <PageHeader
@@ -2218,12 +2204,7 @@ export default function Teacher() {
         </>
       )}
 
-      {/* Always-visible Ask the Teacher (lesson/practice/results). The
-          Multiplication and Friday tabs render their own floating button
-          with their current-question context. */}
-      {(tab === 'teacher' || (tab === 'friday' && activeBreak && !fridayOverride)) && (
-        <AskTeacher variant="floating" voiceURI={voiceURI} context={askContext} />
-      )}
+      {/* Floating Ask the Teacher lives in Layout (always visible on /teacher). */}
     </div>
   );
 }
