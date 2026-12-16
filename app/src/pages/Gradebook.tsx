@@ -18,6 +18,7 @@ import {
   type WorkType,
 } from '../lib/types';
 import { gradeSourceTag } from '../lib/gradebook';
+import RecentAnswerDrawings from '../components/AnswerDrawings';
 import {
   QUARTER_HELP,
   attendanceRate,
@@ -622,6 +623,13 @@ export default function Gradebook() {
               <PeriodAverageList title="By school year" items={schoolYearAverages} />
             </div>
           </section>
+
+          {(() => {
+            const drawingStudent = students.find((st) => st.id === (filterStudent || selectedStudent));
+            return drawingStudent ? (
+              <RecentAnswerDrawings student={drawingStudent} />
+            ) : null;
+          })()}
 
           {/* Entries ------------------------------------------------------ */}
           <section className="card animate-fade-up mt-8 overflow-hidden" style={{ animationDelay: '240ms' }}>

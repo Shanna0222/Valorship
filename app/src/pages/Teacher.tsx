@@ -19,6 +19,15 @@ import {
   saveAutosave,
 } from '../lib/autosave';
 import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
+import { DrawingGallery } from '../components/AnswerDrawings';
+import {
+  NO_DRAWING,
+  archiveDrawings,
+  insertPracticeSessions,
+  makeDrawingRecord,
+  type AnswerDrawing,
+  type SelectedDrawing,
+} from '../lib/drawings';
 import BreakBanner from '../components/BreakBanner';
 import { breakForStudent, fetchBreaks, formatResumeDate, type SchoolBreak } from '../lib/breaks';
 import {
@@ -102,6 +111,9 @@ interface WorkbookSave {
   feedback: Feedback;
   firstTryCorrect: number;
   correctCount: number;
+  /** Drawing selected for the current question + drawings already sent. */
+  currentDrawing?: SelectedDrawing;
+  sentDrawings?: AnswerDrawing[];
 }
 
 const SUBJECT_DOTS: Record<Subject, string> = Object.fromEntries(
@@ -263,6 +275,8 @@ export default function Teacher() {
   const [savingLevel, setSavingLevel] = useState(false);
   const [masteredNow, setMasteredNow] = useState(false);
   const [recommendationNote, setRecommendationNote] = useState<string | null>(null);
+  const [currentDrawing, setCurrentDrawing] = useState<SelectedDrawing>(NO_DRAWING);
+  const [sentDrawings, setSentDrawings] = useState<AnswerDrawing[]>([]);
   // P5 insight data: last 14 days of practice + gradebook for this student.
   const [insightSessions, setInsightSessions] = useState<PracticeSession[]>([]);
   const [insightGrades, setInsightGrades] = useState<GradebookEntry[]>([]);
@@ -474,6 +488,8 @@ export default function Teacher() {
     setFeedback(save.feedback);
     setFirstTryCorrect(save.firstTryCorrect);
     setCorrectCount(save.correctCount);
+    setCurrentDrawing(save.currentDrawing ?? NO_DRAWING);
+    setSentDrawings(save.sentDrawings ?? []);
     setCoinsEarned(0);
     setSaveNote(null);
     setGradePosted(null);
@@ -525,6 +541,8 @@ export default function Teacher() {
       feedback,
       firstTryCorrect,
       correctCount,
+      currentDrawing,
+      sentDrawings,
     };
     saveAutosave(autosaveKey('workbook', selectedStudent, activeSkill.id), save);
     saveAutosave(autosaveKey('workbook-last', selectedStudent), activeSkill.id);
@@ -541,6 +559,8 @@ export default function Teacher() {
     feedback,
     firstTryCorrect,
     correctCount,
+    currentDrawing,
+    sentDrawings,
   ]);
 
   // P5: recent low scores (last 14 days, under 85%). Practice is grouped by
@@ -640,6 +660,8 @@ export default function Teacher() {
     setFeedback(null);
     setFirstTryCorrect(0);
     setCorrectCount(0);
+    setCurrentDrawing(NO_DRAWING);
+    setSentDrawings([]);
     setCoinsEarned(0);
     setSaveNote(null);
     setGradePosted(null);
@@ -705,6 +727,8 @@ export default function Teacher() {
     setFeedback(null);
     setFirstTryCorrect(0);
     setCorrectCount(0);
+    setCurrentDrawing(NO_DRAWING);
+    setSentDrawings([]);
     setCoinsEarned(0);
     setSaveNote(null);
     setGradePosted(null);
@@ -886,6 +910,23 @@ export default function Teacher() {
     const given = currentQuestion.kind === 'choice' ? (selectedChoice ?? '') : input;
     if (!given.trim()) return;
 
+    // Attach the selected drawing to THIS submitted answer (a retry
+    // replaces it, so the final attempt's work is what parent sees).
+    if (currentDrawing.selected && currentDrawing.dataUrl) {
+      const drawing: AnswerDrawing = {
+        questionIndex: qIndex,
+        prompt: currentQuestion.prompt,
+        givenAnswer: given.trim(),
+        correct: checkAnswer(currentQuestion, given),
+        drawingDataUrl: currentDrawing.dataUrl,
+        attachedAt: new Date().toISOString(),
+      };
+      setSentDrawings((prev) => [
+        ...prev.filter((d) => d.questionIndex !== qIndex),
+        drawing,
+      ]);
+    }
+
     if (checkAnswer(currentQuestion, given)) {
       if (attempts === 0) setFirstTryCorrect((n) => n + 1);
       setCorrectCount((n) => n + 1);
@@ -955,17 +996,31 @@ export default function Teacher() {
       );
     }
 
-    // Save the evidence too.
+    // Save the evidence too, with any drawings she sent with answers.
+    const drawingRecord = makeDrawingRecord({
+      studentId: selectedStudent,
+      source: 'workbook',
+      title: `${activeSkill.name} practice`,
+      subject: activeSkill.subject,
+      skillId: activeSkill.id,
+      drawings: sentDrawings,
+    });
     if (supabase) {
-      const { error: insertErr } = await supabase.from('practice_sessions').insert({
-        parent_id: user.id,
-        student_id: selectedStudent,
-        skill_id: activeSkill.id,
-        subject: activeSkill.subject,
-        total,
-        correct: finalCorrect,
-        score_pct: scorePct,
-      });
+      const { error: insertErr, storedInDb } = await insertPracticeSessions(
+        [
+          {
+            parent_id: user.id,
+            student_id: selectedStudent,
+            skill_id: activeSkill.id,
+            subject: activeSkill.subject,
+            total,
+            correct: finalCorrect,
+            score_pct: scorePct,
+          },
+        ],
+        [sentDrawings],
+      );
+      archiveDrawings({ ...drawingRecord, storedInDb });
       if (insertErr) {
         setSaveNote((prev) =>
           prev
@@ -1039,6 +1094,8 @@ export default function Teacher() {
     setSelectedChoice(null);
     setAttempts(0);
     setFeedback(null);
+    setCurrentDrawing(NO_DRAWING);
+    setShowBoard(false);
   }
 
   /** Parent-only level change, mirroring the Skills page logic exactly. */
@@ -2131,8 +2188,19 @@ export default function Teacher() {
                   {showBoard && (
                     <div className="mt-6">
                       <DrawingBoard
+                        key={`workbook-${qIndex}`}
                         suggestedGroups={boardGroups.count}
                         groupHint={boardGroups.hint}
+                        sendSelected={currentDrawing.selected}
+                        initialDrawing={currentDrawing.dataUrl}
+                        onSendSelectedChange={(selected, dataUrl) =>
+                          setCurrentDrawing({ selected, dataUrl })
+                        }
+                        onDrawingChange={(dataUrl) =>
+                          setCurrentDrawing((prev) =>
+                            prev.selected ? { selected: true, dataUrl } : prev,
+                          )
+                        }
                       />
                     </div>
                   )}
@@ -2196,6 +2264,19 @@ export default function Teacher() {
                       </div>
                     )}
                     {saveNote && <div className="alert-error mt-4">{saveNote}</div>}
+                    {sentDrawings.length > 0 && (
+                      <div className="mt-5 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
+                        <p className="font-display text-lg font-semibold text-navy-900">
+                          🎨 Drawings sent with answers ({sentDrawings.length})
+                        </p>
+                        <p className="mb-3 mt-1 text-[15px] text-navy-700">
+                          {isStudentPortal
+                            ? 'Your parent can see these with your answers. Nice work showing your thinking!'
+                            : `${studentName} chose to send these drawings — tap one to see it big.`}
+                        </p>
+                        <DrawingGallery drawings={sentDrawings} studentName={studentName} />
+                      </div>
+                    )}
 
                     {masteredNow ? (
                       <div className="alert-success mt-5">

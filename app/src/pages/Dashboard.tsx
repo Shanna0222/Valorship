@@ -20,6 +20,7 @@ import { RecommendationsQueue } from '../components/RecommendationsQueue';
 import { BadgeShelf } from '../components/BadgeShelf';
 import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
 import MasteryEngine from '../components/MasteryEngine';
+import RecentAnswerDrawings from '../components/AnswerDrawings';
 import type { Skill } from '../lib/types';
 
 interface Stats {
@@ -212,6 +213,7 @@ export default function Dashboard() {
               </div>
               <BadgeShelf student={currentStudent} compact />
               <RecentTeacherQuestions student={currentStudent} compact />
+              <RecentAnswerDrawings student={currentStudent} compact />
             </>
           )}
 
