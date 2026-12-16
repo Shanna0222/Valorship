@@ -172,8 +172,11 @@ function qualityScore(voice: SpeechSynthesisVoice): number {
   if (voice.lang.toLowerCase() === 'en-us') score += 12;
   else if (voice.lang.toLowerCase().startsWith('en')) score += 6;
   if (name.includes('natural') || name.includes('neural') || name.includes('premium')) score += 10;
-  // Network voices stream a higher-quality model than the on-device one.
-  if (name.includes('-network') || voice.localService === false) score += 8;
+  // LOCAL voices only, strongly: network voices stream over Wi-Fi and on
+  // Chromebooks they crackle, buffer and sound like interference/static
+  // (Shanna reported this twice, Dec 16). A local voice never buffers.
+  if (voice.localService) score += 30;
+  if (name.includes('-network') || voice.localService === false) score -= 25;
   // Google's newer TP speaker family sounds cleaner than the older IO/SFG voices.
   if (name.includes('x-tp')) score += 6;
   // eSpeak voices are very low quality and sound staticky; use only as a last resort.
@@ -215,7 +218,7 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     id: 'profile:female-gentle',
     label: 'Female teacher — gentle and slower',
     gender: 'female',
-    pitch: 1.03,
+    pitch: 1,
     rate: 0.92,
   },
   {
@@ -224,15 +227,13 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     gender: 'male',
     pitch: 1,
     rate: 0.95,
-    fallbackPitch: 0.9,
   },
   {
     id: 'profile:male-deep',
     label: 'Male teacher — deeper voice',
     gender: 'male',
-    pitch: 0.9,
-    rate: 0.95,
-    fallbackPitch: 0.84,
+    pitch: 1,
+    rate: 0.92,
   },
   {
     id: 'profile:clear-steady',
@@ -264,28 +265,33 @@ export function resolveVoice(
   if (profile) {
     if (profile.gender === 'auto') {
       const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
-      return { voice, pitch: profile.pitch, rate: profile.rate };
+      return { voice, pitch: 1, rate: profile.rate };
     }
     const matching = voices
       .filter((voice) => voiceGender(voice) === profile.gender)
       .sort((a, b) => qualityScore(b) - qualityScore(a));
     if (matching.length > 0) {
-      return { voice: matching[0], pitch: profile.pitch, rate: profile.rate };
+      return { voice: matching[0], pitch: 1, rate: profile.rate };
     }
-    // No voice of that gender on this device: lower/raise the best
-    // available voice so the style still sounds different.
+    // No voice of that gender on this device: use the best available voice
+    // at NATURAL pitch. Pitch-shifting a voice sounds staticky/interference
+    // on ChromeOS, so we never do it.
     const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
-    return { voice, pitch: profile.fallbackPitch ?? profile.pitch, rate: profile.rate };
+    return { voice, pitch: 1, rate: profile.rate };
   }
 
   if (selection) {
     const chosen = voices.find((voice) => voice.voiceURI === selection);
     if (chosen) {
-      return {
-        voice: chosen,
-        pitch: 1,
-        rate: 0.95,
-      };
+      // If they picked a network voice (crackles on ChromeOS) and a local
+      // voice of the same gender exists, quietly use the local one.
+      if (!chosen.localService) {
+        const localTwin = voices
+          .filter((v) => v.localService && voiceGender(v) === voiceGender(chosen))
+          .sort((a, b) => qualityScore(b) - qualityScore(a))[0];
+        if (localTwin) return { voice: localTwin, pitch: 1, rate: 0.95 };
+      }
+      return { voice: chosen, pitch: 1, rate: 0.95 };
     }
   }
 
@@ -305,6 +311,9 @@ export function pickVoice(
 export function cleanForSpeech(text: string): string {
   return text
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[*#`>|~^\\]/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/(\d)\s*×\s*(\d)/g, '$1 times $2')
     .replace(/×/g, ' times ')
     .replace(/(\d)\s*÷\s*(\d)/g, '$1 divided by $2')
@@ -323,6 +332,10 @@ export function cleanForSpeech(text: string): string {
 }
 
 let speechGeneration = 0;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSpokenText = '';
+let lastSpokenAt = 0;
+let endCallbacks: Array<() => void> = [];
 
 export interface SpeakOptions {
   voiceURI?: string | null;
@@ -331,10 +344,46 @@ export interface SpeakOptions {
   onEnd?: () => void;
 }
 
+function fireEndCallbacks(): void {
+  const callbacks = endCallbacks;
+  endCallbacks = [];
+  callbacks.forEach((cb) => {
+    try { cb(); } catch { /* listener error must not break speech */ }
+  });
+}
+
+/** Merge sentences into ~200-char chunks: fewer utterances = fewer gaps. */
+function chunkText(cleaned: string): string[] {
+  const sentences = cleaned.split(/(?<=[.!?])\s+/).map((c) => c.trim()).filter(Boolean);
+  const chunks: string[] = [];
+  let current = '';
+  for (const sentence of sentences) {
+    if (current && (current.length + sentence.length + 1) > 150) {
+      chunks.push(current);
+      current = sentence;
+    } else {
+      current = current ? `${current} ${sentence}` : sentence;
+    }
+    while (current.length > 180) {
+      const cut = current.lastIndexOf(' ', 180);
+      chunks.push(current.slice(0, cut > 80 ? cut : 180));
+      current = current.slice(cut > 80 ? cut + 1 : 180);
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 /**
- * Read text aloud, replacing anything currently speaking. Long text is
- * split into sentence-sized chunks because some browsers cut off very
- * long utterances. Returns false when speech is not supported.
+ * Read text aloud, replacing anything currently speaking.
+ *
+ * Anti-interference rules (Shanna: "sounding like interference", Dec 16):
+ * - cancel() then WAIT for the old voice to drain before speaking. Speaking
+ *   in the same tick as cancel makes ChromeOS overlap old + new audio.
+ * - Identical text requested again within 1.2s (auto-read + Listen tap, or
+ *   an effect re-firing) is ignored instead of double-playing.
+ * - Pitch is always natural (1). Pitch-shifted voices sound staticky.
+ * - Local voices are preferred in resolveVoice; network voices crackle.
  */
 export function speak(text: string, options: SpeakOptions = {}): boolean {
   if (!isSpeechSupported()) {
@@ -347,43 +396,115 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
     return false;
   }
 
-  stopSpeaking();
+  const now = Date.now();
+  const alreadyPlaying =
+    pendingTimer !== null ||
+    window.speechSynthesis.speaking ||
+    window.speechSynthesis.pending;
+  if (cleaned === lastSpokenText && now - lastSpokenAt < 1200 && alreadyPlaying) {
+    if (options.onEnd) endCallbacks.push(options.onEnd);
+    return true;
+  }
+
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  const wasSpeaking = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+  window.speechSynthesis.cancel();
   const generation = ++speechGeneration;
+  lastSpokenText = cleaned;
+  lastSpokenAt = now;
+  endCallbacks = options.onEnd ? [options.onEnd] : [];
+
   const resolved = resolveVoice(getEnglishVoices(), options.voiceURI);
   const voice = resolved.voice;
+  const chunks = chunkText(cleaned);
+  const rate = Math.min(1, Math.max(0.85, options.rate ?? resolved.rate ?? 0.95));
 
-  const chunks = cleaned
-    .split(/(?<=[.!?])\s+/)
-    .map((chunk) => chunk.trim())
-    .filter(Boolean);
-
-  let remaining = chunks.length;
-  const finishOne = () => {
+  // Drain delay: longer when we actually interrupted a voice.
+  pendingTimer = setTimeout(() => {
+    pendingTimer = null;
     if (generation !== speechGeneration) return;
-    remaining -= 1;
-    if (remaining <= 0) options.onEnd?.();
-  };
 
-  chunks.forEach((chunk) => {
-    const utterance = new window.SpeechSynthesisUtterance(chunk);
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-    } else {
-      utterance.lang = 'en-US';
-    }
-    utterance.rate = options.rate ?? resolved.rate;
-    utterance.pitch = options.pitch ?? resolved.pitch;
-    utterance.volume = 1;
-    utterance.onend = finishOne;
-    utterance.onerror = finishOne;
-    window.speechSynthesis.speak(utterance);
-  });
+    // LESSON NARRATION (long text): speak ONE sentence chunk at a time and
+    // start the next only from onend. Queueing every chunk at once lets
+    // ChromeOS overlap/garble them ("interference") and long queued
+    // utterances hit Chrome's ~15-second cutoff bug.
+    let index = 0;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+    // Chrome sometimes silently pauses long speech; a gentle resume()
+    // keepalive while we are speaking prevents the stall. Harmless if
+    // it was not paused.
+    const keepalive = setInterval(() => {
+      if (generation !== speechGeneration) {
+        clearInterval(keepalive);
+        return;
+      }
+      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+    }, 5000);
+
+    const finishAll = () => {
+      clearInterval(keepalive);
+      if (watchdog) clearTimeout(watchdog);
+      if (generation === speechGeneration) fireEndCallbacks();
+    };
+
+    const speakNext = () => {
+      if (generation !== speechGeneration) {
+        clearInterval(keepalive);
+        return;
+      }
+      if (index >= chunks.length) {
+        finishAll();
+        return;
+      }
+      const chunk = chunks[index];
+      index += 1;
+      let advanced = false;
+      const advance = () => {
+        if (advanced) return;
+        advanced = true;
+        if (watchdog) clearTimeout(watchdog);
+        // Small breath between sentences; also lets the audio drain so
+        // sentences never overlap.
+        setTimeout(speakNext, 90);
+      };
+      const utterance = new window.SpeechSynthesisUtterance(chunk);
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      } else {
+        utterance.lang = 'en-US';
+      }
+      utterance.rate = rate;
+      utterance.pitch = 1; // natural pitch only — shifting = static
+      utterance.volume = 1;
+      utterance.onend = advance;
+      utterance.onerror = (event) => {
+        if (event.error === 'interrupted' || event.error === 'canceled') return;
+        advance();
+      };
+      // Watchdog: if onend never fires (known Chrome bug), move on after
+      // roughly the time this chunk should take (~14 chars/sec at rate 1).
+      const expectedMs = (chunk.length / (14 * rate)) * 1000 + 5000;
+      watchdog = setTimeout(advance, expectedMs);
+      window.speechSynthesis.speak(utterance);
+    };
+    speakNext();
+  }, wasSpeaking ? 250 : 60);
   return true;
 }
 
 export function stopSpeaking(): void {
   speechGeneration += 1;
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  lastSpokenText = '';
+  lastSpokenAt = 0;
+  endCallbacks = [];
   if (isSpeechSupported()) window.speechSynthesis.cancel();
 }
 
