@@ -733,7 +733,7 @@ export default function FridayTest({
                   {submitted
                     ? 'Answer saved. Tap Next question when ready.'
                     : selectedChoice
-                      ? 'Good pick — now tap Submit answer below.'
+                      ? 'You have chosen an answer. Tap Submit answer when you are ready.'
                       : 'Tap one answer, then tap Submit answer below.'}
                 </p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -900,7 +900,7 @@ export default function FridayTest({
               </>
             ) : (
               <p className="mt-6 rounded-2xl bg-emerald-50 px-5 py-4 text-center text-lg font-semibold text-emerald-800">
-                Perfect score — every question correct. Outstanding work, {student.first_name}!
+                Every question correct, {student.first_name}. That is careful, thorough work — well done.
               </p>
             )}
 

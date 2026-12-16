@@ -170,8 +170,8 @@ export default function AskTeacher({
                   </h2>
                   <p className="mt-0.5 text-[15px] leading-snug text-navy-100">
                     {isTest
-                      ? `Hi ${context.studentName}! On a test I can explain what the question is asking and what words mean.`
-                      : `Hi ${context.studentName}! No question is too small. What would help?`}
+                      ? `Hello, ${context.studentName}. During a test I can explain what the question is asking and what words mean.`
+                      : `Hello, ${context.studentName}. I'm here to help you think through this. What would be useful?`}
                   </p>
                   {context.skill && (
                     <p className="mt-1.5 text-[13px] font-semibold text-gold-200">

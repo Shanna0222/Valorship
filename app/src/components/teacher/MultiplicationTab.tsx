@@ -273,8 +273,8 @@ export default function MultiplicationTab({
       setCorrectCount((n) => n + 1);
       const message =
         attempts === 0 && streak + 1 >= 3
-          ? `Yes! ${current.a} × ${current.b} = ${answer}. That's ${streak + 1} in a row — you're on fire! 🔥`
-          : `Yes! ${current.a} × ${current.b} = ${answer}.`;
+          ? `That is correct: ${current.a} × ${current.b} = ${answer}. That is ${streak + 1} in a row — your recall is becoming steady.`
+          : `That is correct: ${current.a} × ${current.b} = ${answer}.`;
       setFeedback({ kind: 'correct', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
@@ -286,14 +286,14 @@ export default function MultiplicationTab({
     setAttempts(nextAttempts);
     setStreak(0);
     if (nextAttempts >= 2) {
-      const message = `Good try! ${current.a} × ${current.b} = ${answer}. Picture ${current.a} groups of ${current.b} on the drawing board.`;
+      const message = `Let's work through this one together: ${current.a} × ${current.b} = ${answer}. Picture ${current.a} groups of ${current.b} on the drawing board, and count the total group by group.`;
       setFeedback({ kind: 'revealed', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
       }
     } else {
-      const message = `Not quite. Hint: skip-count by ${current.b}, ${current.a} times — or draw ${current.a} groups of ${current.b}.`;
+      const message = `Not yet. Let's think it through: skip-count by ${current.b}, ${current.a} times — or draw ${current.a} groups of ${current.b} on the drawing board. Take your time and try once more.`;
       setFeedback({ kind: 'wrong', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
@@ -723,10 +723,10 @@ export default function MultiplicationTab({
             </p>
             <p className="mt-2 text-lg text-navy-700">
               {correctCount >= 9
-                ? `Times-table superstar, ${studentName}! 🌟`
+                ? `Strong, steady recall, ${studentName}. These facts are becoming secure.`
                 : correctCount >= 7
-                  ? `Great work, ${studentName}!`
-                  : `Good practice, ${studentName} — every round makes the facts faster.`}
+                  ? `Solid practice, ${studentName}. Most of these facts are secure.`
+                  : `You stayed with it, ${studentName}. Regular practice will make these facts easier to recall.`}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <span className="pill bg-white text-navy-700 ring-navy-100">
