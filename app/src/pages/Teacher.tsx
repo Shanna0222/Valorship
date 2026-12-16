@@ -41,6 +41,8 @@ import {
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
 import { postGrades } from '../lib/gradebook';
 import {
+  TEACHER_VOICE_PROFILES,
+  deviceHasMaleVoice,
   getEnglishVoices,
   isSpeechSupported,
   loadAutoRead,
@@ -50,6 +52,8 @@ import {
   saveVoiceURI,
   speak,
   stopSpeaking,
+  voiceGender,
+  voiceLabel,
 } from '../lib/speech';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
 import { generateLesson, getTaughtFacts } from '../lib/lessons';
@@ -112,12 +116,15 @@ const LEVEL_PILLS: Record<MasteryLevel, string> = {
   Mastered: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
 };
 
-const PRAISE = [
-  'Yes! That\'s exactly right!',
-  'Brilliant work!',
-  'You got it — great thinking!',
-  'Superstar answer!',
-  'That\'s the way!',
+/* Teacher feedback voice: warm, patient, professional, calm.
+   Celebrate effort and careful thinking, not just correct answers.
+   See docs/teacher-voice.md. */
+const TEACHER_FEEDBACK = [
+  'That is correct. You worked through it carefully.',
+  'Yes, that is right. Your thinking was sound.',
+  'Correct. Notice how the explanation matches the way you solved it.',
+  'That is right. Steady, careful work.',
+  'Correct. You stayed with it and reasoned it through.',
 ];
 
 /* P5 low-score insight: one flagged skill (or subject, from gradebook). */
@@ -234,7 +241,7 @@ export default function Teacher() {
   const [autoRead, setAutoRead] = useState<boolean>(() => loadAutoRead());
   const [voiceURI, setVoiceURI] = useState<string | null>(() => loadVoiceURI());
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => getEnglishVoices());
-  const [speaking, setSpeaking] = useState<'lesson' | 'question' | 'feedback' | null>(null);
+  const [speaking, setSpeaking] = useState<'lesson' | 'question' | 'feedback' | 'voice-test' | null>(null);
   const speechSupported = isSpeechSupported();
   const autoLessonRef = useRef<string | null>(null);
   const autoQuestionRef = useRef<string | null>(null);
@@ -436,7 +443,7 @@ export default function Teacher() {
     [activeSkill, studentName],
   );
 
-  // Lesson guided practice ("Your turn — with help") autosaves per
+  // Lesson guided practice ("Guided practice") autosaves per
   // student+skill, so revealed hints/answers survive a refresh too.
   useEffect(() => {
     if (!selectedStudent || !activeSkill) return;
@@ -819,6 +826,14 @@ export default function Teacher() {
     setSpeaking(null);
   }
 
+  function testTeacherVoice() {
+    setSpeaking('voice-test');
+    speak(
+      "Hello. I'm your Valorship teacher. We'll take this one step at a time, and I'll explain each idea before asking you to try it.",
+      { voiceURI, onEnd: () => setSpeaking(null) },
+    );
+  }
+
   function handleAutoReadToggle(on: boolean) {
     setAutoRead(on);
     saveAutoRead(on);
@@ -874,7 +889,7 @@ export default function Teacher() {
     if (checkAnswer(currentQuestion, given)) {
       if (attempts === 0) setFirstTryCorrect((n) => n + 1);
       setCorrectCount((n) => n + 1);
-      const message = `${PRAISE[Math.floor(Math.random() * PRAISE.length)]} ${currentQuestion.explanation}`;
+      const message = `${TEACHER_FEEDBACK[Math.floor(Math.random() * TEACHER_FEEDBACK.length)]} ${currentQuestion.explanation}`;
       setFeedback({ kind: 'correct', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
@@ -886,14 +901,14 @@ export default function Teacher() {
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
     if (nextAttempts >= 2) {
-      const message = `Good effort! The answer is ${currentQuestion.answer}${currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}. ${currentQuestion.explanation}`;
+      const message = `Let's work through this one together. The answer is ${currentQuestion.answer}${currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}. ${currentQuestion.explanation}`;
       setFeedback({ kind: 'revealed', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
       }
     } else {
-      const message = `Not quite — you've got this. Hint: ${currentQuestion.hint}`;
+      const message = `Not yet. Let's look at it again. Hint: ${currentQuestion.hint} Take your time and try once more.`;
       setFeedback({ kind: 'wrong', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
@@ -1272,26 +1287,74 @@ export default function Teacher() {
                     />
                     Read lessons &amp; questions aloud automatically
                   </label>
-                  {voices.length > 1 && (
-                    <label className="label">
-                      Voice
-                      <select
-                        value={voiceURI ?? ''}
-                        onChange={(e) => {
-                          const uri = e.target.value || null;
-                          setVoiceURI(uri);
-                          saveVoiceURI(uri);
-                        }}
-                        className="input w-auto max-w-[260px] rounded-full font-semibold"
-                      >
-                        <option value="">Warm teacher voice (auto)</option>
-                        {voices.map((voice) => (
-                          <option key={voice.voiceURI} value={voice.voiceURI}>
-                            {voice.name} ({voice.lang})
+                  <label className="label">
+                    Voice
+                    <select
+                      value={voiceURI ?? ''}
+                      onChange={(e) => {
+                        const uri = e.target.value || null;
+                        setVoiceURI(uri);
+                        saveVoiceURI(uri);
+                      }}
+                      className="input w-auto max-w-[320px] rounded-full font-semibold"
+                    >
+                      <optgroup label="Teacher voice styles">
+                        <option value="">Female teacher — warm (auto)</option>
+                        {TEACHER_VOICE_PROFILES.map((profile) => (
+                          <option key={profile.id} value={profile.id}>
+                            {profile.label}
                           </option>
                         ))}
-                      </select>
-                    </label>
+                      </optgroup>
+                      {voices.some((voice) => voiceGender(voice) === 'female') && (
+                        <optgroup label="Female voices on this device">
+                          {voices
+                            .filter((voice) => voiceGender(voice) === 'female')
+                            .map((voice) => (
+                              <option key={voice.voiceURI} value={voice.voiceURI}>
+                                {voiceLabel(voice)}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      {voices.some((voice) => voiceGender(voice) === 'male') && (
+                        <optgroup label="Male voices on this device">
+                          {voices
+                            .filter((voice) => voiceGender(voice) === 'male')
+                            .map((voice) => (
+                              <option key={voice.voiceURI} value={voice.voiceURI}>
+                                {voiceLabel(voice)}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      {voices.some((voice) => voiceGender(voice) === 'unknown') && (
+                        <optgroup label="Other voices on this device">
+                          {voices
+                            .filter((voice) => voiceGender(voice) === 'unknown')
+                            .map((voice) => (
+                              <option key={voice.voiceURI} value={voice.voiceURI}>
+                                {voiceLabel(voice)}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={testTeacherVoice}
+                    className="btn-ghost min-h-[48px] px-5 py-2.5"
+                  >
+                    <IconSpeaker className="h-4 w-4" />
+                    Hear this voice
+                  </button>
+                  {voices.length > 0 && !deviceHasMaleVoice(voices) && (
+                    <p className="w-full text-sm font-medium text-navy-500">
+                      This device does not list a male voice, so the male teacher styles lower
+                      the available voice. On a device with a male voice installed, Valorship
+                      will use it automatically.
+                    </p>
                   )}
                   {speaking && (
                     <button type="button" onClick={stopTeacherVoice} className="btn-ghost px-5 py-2.5">
@@ -1638,7 +1701,7 @@ export default function Teacher() {
 
                         {/* Worked examples */}
                         <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
-                          Watch me first
+                          Worked examples
                         </h3>
                         <div className="mt-3 space-y-4">
                           {lesson.workedExamples.map((example) => (
@@ -1663,7 +1726,7 @@ export default function Teacher() {
 
                         {/* Guided practice */}
                         <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
-                          Your turn — with help
+                          Guided practice
                         </h3>
                         <div className="mt-3 space-y-4">
                           {lesson.guided.map((guided, i) => (
@@ -1688,7 +1751,7 @@ export default function Teacher() {
                                     onClick={() => setGuidedState((prev) => ({ ...prev, [i]: 'hint' }))}
                                     className="btn-ghost min-h-[48px] px-5 py-2.5 text-[15px]"
                                   >
-                                    Give me a hint
+                                    I would like a hint
                                   </button>
                                 )}
                                 {guidedState[i] !== 'answer' && (
@@ -1915,15 +1978,15 @@ export default function Teacher() {
                     )}
                   </div>
                   <p className="mt-2.5 text-sm font-medium text-navy-500">
-                    Stuck or confused? Tap 🙋 Ask the Teacher — explanations, examples, and hints
-                    are always allowed in practice.
+                    If you would like help, tap 🙋 Ask the Teacher for an explanation, an
+                    example, or a hint. Help is always allowed in practice.
                   </p>
 
                   {currentQuestion.kind === 'choice' ? (
                     <>
                     <p className="mt-6 text-[15px] font-semibold text-navy-600">
                       {selectedChoice
-                        ? 'Good pick — now tap Submit answer below.'
+                        ? 'You have chosen an answer. Tap Submit answer when you are ready.'
                         : 'Tap one answer, then tap Submit answer below.'}
                     </p>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -2089,12 +2152,12 @@ export default function Teacher() {
                       </p>
                       <p className="mt-2 text-lg text-navy-100">
                         {scorePct >= 90
-                          ? `Outstanding, ${studentName}! 🌟`
+                          ? `Strong, careful work, ${studentName}. You understood this lesson well.`
                           : scorePct >= 80
-                            ? `Great work, ${studentName}!`
+                            ? `Solid work, ${studentName}. Most of this is secure; the missed questions show what to review.`
                             : scorePct >= 60
-                              ? `Good effort, ${studentName} — practice makes it stick.`
-                              : `Every try makes your brain stronger, ${studentName}. Let's practice again soon.`}
+                              ? `You stayed with it, ${studentName}. This skill is still developing, and more practice will help.`
+                              : `This was a hard set, ${studentName}. We will break it into smaller pieces and practice again.`}
                       </p>
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                         <span className="pill bg-white/10 text-navy-100 ring-white/25">
@@ -2146,7 +2209,7 @@ export default function Teacher() {
                     ) : isStudentPortal && activeLevel !== 'Mastered' ? (
                       <div className="mt-5 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
                         <p className="font-display text-lg font-semibold text-navy-900">
-                          {scorePct >= 80 ? '⭐ Great work!' : 'Keep practicing — you are getting there!'}
+                          {scorePct >= 80 ? 'Strong, careful work.' : 'You stayed with it. More practice will make this feel easier.'}
                         </p>
                         <p className="mt-1 text-[15px] leading-relaxed text-navy-700">
                           Ask your parent to approve mastery for “{activeSkill.name}” when
