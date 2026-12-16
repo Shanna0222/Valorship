@@ -4,7 +4,13 @@ import DrawingBoard from './DrawingBoard';
 import LessonVisual from './LessonVisual';
 import AskTeacher from './AskTeacher';
 import SavedIndicator from './SavedIndicator';
-import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
+import {
+  autosaveKey,
+  clearAutosave,
+  loadAutosave,
+  saveAutosaveDetailed,
+  type AutosaveStatus,
+} from '../../lib/autosave';
 import { DrawingGallery } from '../AnswerDrawings';
 import {
   NO_DRAWING,
@@ -131,6 +137,7 @@ export default function FridayTest({
   // and whether this mount restored a saved test.
   const [sessionOwner, setSessionOwner] = useState<string | null>(null);
   const [restoredSession, setRestoredSession] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<AutosaveStatus>('saved');
 
   const monday = useMemo(() => mondayOfThisWeek(), []);
   const isFriday = new Date().getDay() === 5;
@@ -224,7 +231,7 @@ export default function FridayTest({
       currentDrawing,
       sentDrawings,
     };
-    saveAutosave(autosaveKey('friday', student.id), save);
+    setSaveStatus(saveAutosaveDetailed(autosaveKey('friday', student.id), save));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, sessionOwner, student.id, questions, qIndex, input, selectedChoice, answers, submitted, currentDrawing, sentDrawings]);
 
@@ -713,7 +720,7 @@ export default function FridayTest({
                 Friday Test · {current.subject} · {current.skillName}
               </p>
               <span className="flex flex-wrap items-center gap-2">
-                <SavedIndicator restored={restoredSession} />
+                <SavedIndicator restored={restoredSession} status={saveStatus} />
                 <span className="pill bg-navy-50 text-navy-700 ring-navy-100">
                   Question {qIndex + 1} of {questions.length}
                 </span>

@@ -86,19 +86,25 @@ export default function DrawingBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Downscaled PNG of the board — what actually travels with the answer. */
+  /**
+   * Downscaled JPEG of the board — what travels with the answer.
+   * JPEG at 512px is a fraction of the old 640px PNG (grid paper makes
+   * PNGs huge); big data URLs in localStorage filled the quota and
+   * silently broke answer autosave (Dec 16). Background is opaque, so
+   * JPEG loses nothing that matters.
+   */
   function exportDrawing(): string | null {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const out = document.createElement('canvas');
-    out.width = 640;
-    out.height = Math.round((640 * HEIGHT) / WIDTH);
+    out.width = 512;
+    out.height = Math.round((512 * HEIGHT) / WIDTH);
     const ctx = out.getContext('2d');
-    if (!ctx) return canvas.toDataURL('image/png');
+    if (!ctx) return canvas.toDataURL('image/jpeg', 0.72);
     ctx.fillStyle = '#fffdf6';
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(canvas, 0, 0, out.width, out.height);
-    return out.toDataURL('image/png');
+    return out.toDataURL('image/jpeg', 0.72);
   }
 
   /** After any edit, keep the selected-to-send copy in sync. */

@@ -8,7 +8,13 @@ import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
 import DrawingBoard from './DrawingBoard';
 import AskTeacher from './AskTeacher';
 import SavedIndicator from './SavedIndicator';
-import { autosaveKey, clearAutosave, loadAutosave, saveAutosave } from '../../lib/autosave';
+import {
+  autosaveKey,
+  clearAutosave,
+  loadAutosave,
+  saveAutosaveDetailed,
+  type AutosaveStatus,
+} from '../../lib/autosave';
 import { DrawingGallery } from '../AnswerDrawings';
 import {
   NO_DRAWING,
@@ -121,6 +127,7 @@ export default function MultiplicationTab({
   // and whether this mount restored a saved session.
   const [sessionOwner, setSessionOwner] = useState<string | null>(null);
   const [restoredSession, setRestoredSession] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<AutosaveStatus>('saved');
 
   // Never keep talking after leaving the tab.
   useEffect(() => () => stopSpeaking(), []);
@@ -177,7 +184,7 @@ export default function MultiplicationTab({
       currentDrawing,
       sentDrawings,
     };
-    saveAutosave(autosaveKey('multiplication', studentId), save);
+    setSaveStatus(saveAutosaveDetailed(autosaveKey('multiplication', studentId), save));
   }, [
     practicing,
     sessionOwner,
@@ -568,7 +575,7 @@ export default function MultiplicationTab({
           </div>
           {practicing && (
             <span className="flex flex-wrap items-center gap-2">
-              <SavedIndicator restored={restoredSession} />
+              <SavedIndicator restored={restoredSession} status={saveStatus} />
               <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
                 <IconSparkle className="h-3.5 w-3.5" />
                 Streak: {streak}
