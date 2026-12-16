@@ -172,6 +172,10 @@ function qualityScore(voice: SpeechSynthesisVoice): number {
   if (voice.lang.toLowerCase() === 'en-us') score += 12;
   else if (voice.lang.toLowerCase().startsWith('en')) score += 6;
   if (name.includes('natural') || name.includes('neural') || name.includes('premium')) score += 10;
+  // Network voices stream a higher-quality model than the on-device one.
+  if (name.includes('-network') || voice.localService === false) score += 8;
+  // Google's newer TP speaker family sounds cleaner than the older IO/SFG voices.
+  if (name.includes('x-tp')) score += 6;
   // eSpeak voices are very low quality and sound staticky; use only as a last resort.
   if (name.includes('espeak')) score -= 50;
   if (voice.default) score += 4;
@@ -204,38 +208,38 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     id: 'profile:female-warm',
     label: 'Female teacher — warm and calm',
     gender: 'female',
-    pitch: 1.02,
+    pitch: 1,
     rate: 0.95,
   },
   {
     id: 'profile:female-gentle',
     label: 'Female teacher — gentle and slower',
     gender: 'female',
-    pitch: 1.08,
-    rate: 0.9,
+    pitch: 1.03,
+    rate: 0.92,
   },
   {
     id: 'profile:male-calm',
     label: 'Male teacher — calm and steady',
     gender: 'male',
-    pitch: 0.95,
-    rate: 0.93,
-    fallbackPitch: 0.86,
+    pitch: 1,
+    rate: 0.95,
+    fallbackPitch: 0.9,
   },
   {
     id: 'profile:male-deep',
     label: 'Male teacher — deeper voice',
     gender: 'male',
-    pitch: 0.82,
-    rate: 0.92,
-    fallbackPitch: 0.76,
+    pitch: 0.9,
+    rate: 0.95,
+    fallbackPitch: 0.84,
   },
   {
     id: 'profile:clear-steady',
     label: 'Clear and steady — easy to follow',
     gender: 'auto',
-    pitch: 0.98,
-    rate: 0.88,
+    pitch: 1,
+    rate: 0.9,
   },
 ];
 
@@ -277,17 +281,16 @@ export function resolveVoice(
   if (selection) {
     const chosen = voices.find((voice) => voice.voiceURI === selection);
     if (chosen) {
-      const gender = voiceGender(chosen);
       return {
         voice: chosen,
-        pitch: gender === 'male' ? 0.95 : gender === 'female' ? 1.02 : 1,
+        pitch: 1,
         rate: 0.95,
       };
     }
   }
 
   const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
-  return { voice, pitch: 1.02, rate: 0.95 };
+  return { voice, pitch: 1, rate: 0.95 };
 }
 
 /** The chosen voice, or the warmest English voice available. */
