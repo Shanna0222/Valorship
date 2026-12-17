@@ -207,6 +207,164 @@
   }
 }
 
+/* ---------------------------------------------------------------------------
+   PE movement demos: animated SVG teacher figure (MovementDemo.tsx).
+   Only the selected move animates; others hold a paused mid-pose.
+--------------------------------------------------------------------------- */
+.pe-demo * { transform-box: view-box; }
+.pe-demo .pe-arm-l, .pe-demo .pe-arm-r { transform-origin: 110px 66px; }
+.pe-demo .pe-leg-l, .pe-demo .pe-leg-r, .pe-demo .pe-upper { transform-origin: 110px 108px; }
+.pe-demo .pe-figure { transform-origin: 110px 172px; }
+.pe-demo .pe-chest, .pe-demo .pe-breath-ring { transform-box: fill-box; transform-origin: center; }
+.pe-demo .pe-push-arms { transform-origin: 90px 166px; }
+.pe-demo .pe-floor-leg-l, .pe-demo .pe-floor-leg-r { transform-origin: 146px 130px; }
+.pe-demo .pe-crunch-upper { transform-origin: 118px 152px; }
+.pe-demo .pe-catcow { transform-origin: 110px 112px; }
+.pe-demo.pe-paused *, .pe-demo.pe-static * { animation-play-state: paused !important; }
+.pe-demo.pe-static * { animation-delay: -0.55s !important; }
+@media (prefers-reduced-motion: reduce) {
+  .pe-demo * { animation-play-state: paused !important; }
+}
+
+@keyframes pe-bounce { from { transform: translateY(0); } to { transform: translateY(-14px); } }
+@keyframes pe-bounce-big { from { transform: translateY(0); } to { transform: translateY(-26px); } }
+@keyframes pe-upper-down { from { transform: translateY(0); } to { transform: translateY(20px); } }
+@keyframes pe-legs-squat { from { transform: scaleY(1); } to { transform: scaleY(0.76); } }
+@keyframes pe-arm-l-up { from { transform: rotate(6deg); } to { transform: rotate(138deg); } }
+@keyframes pe-arm-r-up { from { transform: rotate(-6deg); } to { transform: rotate(-138deg); } }
+@keyframes pe-arm-l-out { from { transform: rotate(88deg); } to { transform: rotate(112deg); } }
+@keyframes pe-arm-r-out { from { transform: rotate(-88deg); } to { transform: rotate(-112deg); } }
+@keyframes pe-arm-l-swing { from { transform: rotate(-34deg); } to { transform: rotate(38deg); } }
+@keyframes pe-arm-r-swing { from { transform: rotate(34deg); } to { transform: rotate(-38deg); } }
+@keyframes pe-leg-l-swing { from { transform: rotate(-32deg); } to { transform: rotate(34deg); } }
+@keyframes pe-leg-r-swing { from { transform: rotate(32deg); } to { transform: rotate(-34deg); } }
+@keyframes pe-leg-l-spread { from { transform: rotate(3deg); } to { transform: rotate(23deg); } }
+@keyframes pe-leg-r-spread { from { transform: rotate(-3deg); } to { transform: rotate(-23deg); } }
+@keyframes pe-sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes pe-circle { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes pe-throw-arm { 0%,100% { transform: rotate(14deg); } 45% { transform: rotate(-152deg); } 70% { transform: rotate(-84deg); } }
+@keyframes pe-throw-ball { 0%,100% { transform: translate(0,0); } 45% { transform: translate(38px,-52px); } 72% { transform: translate(10px,6px); } }
+@keyframes pe-kick-leg { 0%,100% { transform: rotate(6deg); } 45% { transform: rotate(-76deg); } }
+@keyframes pe-kick-ball { 0%,100% { transform: translate(0,0); } 45% { transform: translate(30px,-34px); } 75% { transform: translate(44px,2px); } }
+@keyframes pe-dribble-ball { from { transform: translateY(-44px); } to { transform: translateY(0); } }
+@keyframes pe-dribble-arm { from { transform: rotate(-24deg); } to { transform: rotate(10deg); } }
+@keyframes pe-breath-arm-l { from { transform: rotate(10deg); } to { transform: rotate(108deg); } }
+@keyframes pe-breath-arm-r { from { transform: rotate(-10deg); } to { transform: rotate(-108deg); } }
+@keyframes pe-chest-grow { from { transform: scale(0.82); } to { transform: scale(1.28); } }
+@keyframes pe-ring-grow { from { transform: scale(0.72); opacity: 0.65; } to { transform: scale(1.38); opacity: 0.08; } }
+@keyframes pe-floor-down { from { transform: translateY(0); } to { transform: translateY(13px); } }
+@keyframes pe-push-arms { from { transform: scaleY(1); } to { transform: scaleY(0.83); } }
+@keyframes pe-plank-hold { from { transform: translateY(0); } to { transform: translateY(3px); } }
+@keyframes pe-climber-l { from { transform: rotate(4deg); } to { transform: rotate(-42deg); } }
+@keyframes pe-climber-r { from { transform: rotate(-42deg); } to { transform: rotate(4deg); } }
+@keyframes pe-crunch { from { transform: rotate(0deg); } to { transform: rotate(24deg); } }
+@keyframes pe-catcow { from { transform: scaleY(0.8) translateY(7px); } to { transform: scaleY(1.14) translateY(-5px); } }
+@keyframes pe-shuffle { from { transform: translate(-20px,8px); } to { transform: translate(20px,8px); } }
+@keyframes pe-hinge { from { transform: rotate(4deg); } to { transform: rotate(36deg); } }
+@keyframes pe-toe-touch { from { transform: rotate(2deg); } to { transform: rotate(44deg); } }
+@keyframes pe-burpee { 0%,100% { transform: translateY(0); } 35% { transform: translateY(20px); } 70% { transform: translateY(-24px); } }
+@keyframes pe-ground-run { from { transform: translateX(26px); } to { transform: translateX(-26px); } }
+@keyframes pe-dance { from { transform: rotate(-5deg) translateY(0); } to { transform: rotate(5deg) translateY(-12px); } }
+@keyframes pe-balance-leg { from { transform: rotate(-50deg); } to { transform: rotate(-62deg); } }
+@keyframes pe-lunge-leg-l { from { transform: rotate(14deg); } to { transform: rotate(40deg); } }
+@keyframes pe-lunge-leg-r { from { transform: rotate(-12deg); } to { transform: rotate(-34deg); } }
+
+/* Jumping jacks: arms up + feet out, then back in. */
+.pe-kind-jumpingJack .pe-arm-l { animation: pe-arm-l-up 0.55s ease-in-out infinite alternate; }
+.pe-kind-jumpingJack .pe-arm-r { animation: pe-arm-r-up 0.55s ease-in-out infinite alternate; }
+.pe-kind-jumpingJack .pe-leg-l { animation: pe-leg-l-spread 0.55s ease-in-out infinite alternate; }
+.pe-kind-jumpingJack .pe-leg-r { animation: pe-leg-r-spread 0.55s ease-in-out infinite alternate; }
+.pe-kind-jumpingJack { animation: pe-bounce 0.55s ease-in-out infinite alternate; }
+
+/* Squats / lunges / hinge / toe touch. */
+.pe-kind-squat .pe-upper { animation: pe-upper-down 0.9s ease-in-out infinite alternate; }
+.pe-kind-squat .pe-legs { animation: pe-legs-squat 0.9s ease-in-out infinite alternate; transform-origin: 110px 108px; }
+.pe-kind-squat .pe-arm-l { animation: pe-arm-l-out 0.9s ease-in-out infinite alternate; }
+.pe-kind-squat .pe-arm-r { animation: pe-arm-r-out 0.9s ease-in-out infinite alternate; }
+.pe-kind-lunge .pe-upper { animation: pe-upper-down 0.95s ease-in-out infinite alternate; }
+.pe-kind-lunge .pe-leg-l { animation: pe-lunge-leg-l 0.95s ease-in-out infinite alternate; }
+.pe-kind-lunge .pe-leg-r { animation: pe-lunge-leg-r 0.95s ease-in-out infinite alternate; }
+.pe-kind-lunge .pe-arm-l { animation: pe-arm-l-out 0.95s ease-in-out infinite alternate; }
+.pe-kind-lunge .pe-arm-r { animation: pe-arm-r-out 0.95s ease-in-out infinite alternate; }
+.pe-kind-hinge .pe-upper { animation: pe-hinge 1.1s ease-in-out infinite alternate; }
+.pe-kind-toeTouch .pe-upper { animation: pe-toe-touch 1.3s ease-in-out infinite alternate; }
+
+/* March / high knees / run / skip: alternating limbs. */
+.pe-kind-march .pe-leg-l, .pe-kind-highKnees .pe-leg-l, .pe-kind-run .pe-leg-l, .pe-kind-skip .pe-leg-l { animation: pe-leg-l-swing 0.5s ease-in-out infinite alternate; }
+.pe-kind-march .pe-leg-r, .pe-kind-highKnees .pe-leg-r, .pe-kind-run .pe-leg-r, .pe-kind-skip .pe-leg-r { animation: pe-leg-r-swing 0.5s ease-in-out infinite alternate; }
+.pe-kind-march .pe-arm-l, .pe-kind-highKnees .pe-arm-l, .pe-kind-run .pe-arm-l, .pe-kind-skip .pe-arm-l { animation: pe-arm-l-swing 0.5s ease-in-out infinite alternate; }
+.pe-kind-march .pe-arm-r, .pe-kind-highKnees .pe-arm-r, .pe-kind-run .pe-arm-r, .pe-kind-skip .pe-arm-r { animation: pe-arm-r-swing 0.5s ease-in-out infinite alternate; }
+.pe-kind-march .pe-upper, .pe-kind-highKnees .pe-upper { animation: pe-bounce 0.5s ease-in-out infinite alternate; }
+.pe-kind-run { animation: pe-bounce 0.34s ease-in-out infinite alternate; }
+.pe-kind-run .pe-leg-l, .pe-kind-run .pe-leg-r, .pe-kind-run .pe-arm-l, .pe-kind-run .pe-arm-r { animation-duration: 0.34s; }
+.pe-kind-run .pe-ground-lines, .pe-kind-shuffle .pe-ground-lines { animation: pe-ground-run 0.7s linear infinite alternate; }
+.pe-kind-skip, .pe-kind-gallop { animation: pe-bounce-big 0.6s ease-in-out infinite alternate; }
+.pe-kind-gallop .pe-leg-l { animation: pe-leg-l-swing 0.6s ease-in-out infinite alternate; }
+.pe-kind-gallop .pe-leg-r { animation: pe-leg-l-swing 0.6s ease-in-out infinite alternate; }
+.pe-kind-gallop .pe-arm-l { animation: pe-arm-l-swing 0.6s ease-in-out infinite alternate; }
+.pe-kind-gallop .pe-arm-r { animation: pe-arm-r-swing 0.6s ease-in-out infinite alternate; }
+
+/* Hop / jump / shuffle / dance / generic. */
+.pe-kind-hop, .pe-kind-jump { animation: pe-bounce-big 0.65s ease-in-out infinite alternate; }
+.pe-kind-hop .pe-leg-r { animation: pe-balance-leg 0.65s ease-in-out infinite alternate; }
+.pe-kind-hop .pe-arm-l, .pe-kind-jump .pe-arm-l { animation: pe-arm-l-out 0.65s ease-in-out infinite alternate; }
+.pe-kind-hop .pe-arm-r, .pe-kind-jump .pe-arm-r { animation: pe-arm-r-out 0.65s ease-in-out infinite alternate; }
+.pe-kind-jump .pe-leg-l { animation: pe-leg-l-spread 0.65s ease-in-out infinite alternate; }
+.pe-kind-jump .pe-leg-r { animation: pe-leg-r-spread 0.65s ease-in-out infinite alternate; }
+.pe-kind-shuffle { animation: pe-shuffle 0.7s ease-in-out infinite alternate; }
+.pe-kind-shuffle .pe-arm-l { animation: pe-arm-l-out 0.7s ease-in-out infinite alternate; }
+.pe-kind-shuffle .pe-arm-r { animation: pe-arm-r-out 0.7s ease-in-out infinite alternate; }
+.pe-kind-dance { animation: pe-dance 0.55s ease-in-out infinite alternate; }
+.pe-kind-dance .pe-arm-l { animation: pe-arm-l-up 0.55s ease-in-out infinite alternate; }
+.pe-kind-dance .pe-arm-r { animation: pe-arm-r-swing 0.55s ease-in-out infinite alternate; }
+.pe-kind-dance .pe-leg-l { animation: pe-leg-l-swing 0.55s ease-in-out infinite alternate; }
+.pe-kind-dance .pe-leg-r { animation: pe-leg-r-swing 0.55s ease-in-out infinite alternate; }
+.pe-kind-generic { animation: pe-bounce 0.8s ease-in-out infinite alternate; }
+.pe-kind-generic .pe-arm-l { animation: pe-arm-l-out 0.8s ease-in-out infinite alternate; }
+.pe-kind-generic .pe-arm-r { animation: pe-arm-r-out 0.8s ease-in-out infinite alternate; }
+.pe-kind-burpee { animation: pe-burpee 1.5s ease-in-out infinite; }
+.pe-kind-burpee .pe-arm-l { animation: pe-arm-l-up 0.75s ease-in-out infinite alternate; }
+.pe-kind-burpee .pe-arm-r { animation: pe-arm-r-up 0.75s ease-in-out infinite alternate; }
+
+/* Balance / stretch / arm circles / breathing / rest. */
+.pe-kind-balance .pe-upper { animation: pe-sway 1.6s ease-in-out infinite alternate; }
+.pe-kind-balance .pe-leg-r { animation: pe-balance-leg 1.6s ease-in-out infinite alternate; }
+.pe-kind-balance .pe-arm-l { animation: pe-arm-l-out 1.6s ease-in-out infinite alternate; }
+.pe-kind-balance .pe-arm-r { animation: pe-arm-r-out 1.6s ease-in-out infinite alternate; }
+.pe-kind-stretch .pe-upper { animation: pe-sway 1.8s ease-in-out infinite alternate; }
+.pe-kind-stretch .pe-arm-l { animation: pe-breath-arm-l 1.8s ease-in-out infinite alternate; }
+.pe-kind-stretch .pe-arm-r { animation: pe-breath-arm-r 1.8s ease-in-out infinite alternate; }
+.pe-kind-armCircles .pe-arm-l { animation: pe-circle 1.5s linear infinite; }
+.pe-kind-armCircles .pe-arm-r { animation: pe-circle 1.5s linear infinite; animation-delay: -0.75s; }
+.pe-kind-breathing .pe-arm-l { animation: pe-breath-arm-l 2.4s ease-in-out infinite alternate; }
+.pe-kind-breathing .pe-arm-r { animation: pe-breath-arm-r 2.4s ease-in-out infinite alternate; }
+.pe-kind-breathing .pe-chest { animation: pe-chest-grow 2.4s ease-in-out infinite alternate; }
+.pe-breath-ring { animation: pe-ring-grow 2.4s ease-out infinite; }
+.pe-breath-ring-2 { animation-delay: 1.2s; }
+.pe-kind-rest .pe-upper { animation: pe-sway 2.2s ease-in-out infinite alternate; }
+.pe-kind-rest .pe-bottle { animation: pe-bounce 2.2s ease-in-out infinite alternate; }
+
+/* Ball skills. */
+.pe-kind-throwCatch .pe-arm-r { animation: pe-throw-arm 1.7s ease-in-out infinite; }
+.pe-kind-throwCatch .pe-arm-l { animation: pe-arm-l-out 1.7s ease-in-out infinite alternate; }
+.pe-kind-throwCatch .pe-ball { animation: pe-throw-ball 1.7s ease-in-out infinite; }
+.pe-kind-kick .pe-leg-r { animation: pe-kick-leg 1.4s ease-in-out infinite; }
+.pe-kind-kick .pe-ball { animation: pe-kick-ball 1.4s ease-in-out infinite; }
+.pe-kind-kick .pe-arm-l { animation: pe-arm-l-out 1.4s ease-in-out infinite alternate; }
+.pe-kind-kick .pe-arm-r { animation: pe-arm-r-out 1.4s ease-in-out infinite alternate; }
+.pe-kind-dribble .pe-arm-r { animation: pe-dribble-arm 0.45s ease-in-out infinite alternate; }
+.pe-kind-dribble .pe-ball { animation: pe-dribble-ball 0.45s ease-in infinite alternate; }
+.pe-kind-dribble .pe-upper { animation: pe-bounce 0.45s ease-in-out infinite alternate; }
+
+/* Floor moves: push-ups, plank, climbers, crunch, mobility. */
+.pe-kind-pushUp .pe-floor-body, .pe-kind-pushUp .pe-floor-legs { animation: pe-floor-down 1.1s ease-in-out infinite alternate; }
+.pe-kind-pushUp .pe-push-arms { animation: pe-push-arms 1.1s ease-in-out infinite alternate; }
+.pe-kind-plank .pe-floor-body, .pe-kind-plank .pe-floor-legs { animation: pe-plank-hold 2s ease-in-out infinite alternate; }
+.pe-kind-mountainClimber .pe-floor-leg-l { animation: pe-climber-l 0.42s ease-in-out infinite alternate; }
+.pe-kind-mountainClimber .pe-floor-leg-r { animation: pe-climber-r 0.42s ease-in-out infinite alternate; }
+.pe-kind-crunch .pe-crunch-upper { animation: pe-crunch 1.2s ease-in-out infinite alternate; }
+.pe-kind-mobility .pe-catcow { animation: pe-catcow 2s ease-in-out infinite alternate; }
+
 /* Print: keep Reports clean and ink-friendly ------------------------------ */
 @media print {
   .no-print {
