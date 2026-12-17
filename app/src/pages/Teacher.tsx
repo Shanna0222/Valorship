@@ -1864,7 +1864,7 @@ export default function Teacher() {
             {/* Main column: lesson / practice / results --------------------- */}
             <div className="min-w-0">
               {phase === 'lesson' && activeSkill && (
-                <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 overflow-hidden" style={{ animationDelay: '140ms' }}>
+                <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 overflow-hidden pb-28 sm:pb-24" style={{ animationDelay: '140ms' }}>
                   <div className="navy-panel px-6 py-6 text-white sm:px-8">
                     <div className="relative flex flex-wrap items-start gap-4">
                       <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
@@ -2149,7 +2149,7 @@ export default function Teacher() {
                       </div>
                     )}
                     {/* Sticky tool bar: only the tools for this moment. */}
-                    <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur">
+                    <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur lg:flex-nowrap lg:gap-2 lg:p-2.5 [&>*]:shrink-0">
                       {speechSupported &&
                         (speaking === 'lesson' ? (
                           <button type="button" onClick={stopTeacherVoice} className="btn-navy min-h-[52px] px-5 py-3 text-base">
@@ -2166,6 +2166,7 @@ export default function Teacher() {
                         {showLessonBoard ? 'Hide drawing board' : '✏️ Drawing board'}
                       </button>
                       <AskTeacher
+                        className="min-h-[52px] px-5 py-3 text-base sm:px-4 sm:text-[15px]"
                         voiceURI={voiceURI}
                         context={{
                           parentId: user?.id ?? '',
@@ -2183,13 +2184,13 @@ export default function Teacher() {
                         <button
                           type="button"
                           onClick={markLessonDone}
-                          className="btn-navy px-6 py-3.5 text-base"
+                          className="btn-navy px-6 py-3.5 text-base sm:px-4 sm:text-[15px]"
                         >
                           <IconCheck className="h-5 w-5" />
                           I finished this lesson
                         </button>
                       )}
-                      <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base">
+                      <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base sm:px-5 sm:text-[15px]">
                         <IconBook className="h-5 w-5" />
                         {hasSavedPractice
                           ? `Resume workbook practice — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
@@ -2240,7 +2241,7 @@ export default function Teacher() {
               )}
 
               {phase === 'practice' && activeSkill && currentQuestion && (
-                <section id="teacher-practice" className="card animate-fade-up scroll-mt-6 px-6 py-6 sm:px-8" aria-live="polite">
+                <section id="teacher-practice" className="card animate-fade-up scroll-mt-6 px-6 pb-32 pt-6 sm:px-8 sm:pb-28" aria-live="polite">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="page-eyebrow">
                       {studentName}'s workbook · {activeSkill.name}
@@ -2388,7 +2389,7 @@ export default function Teacher() {
                   )}
 
                   {/* Sticky tool bar: answer tools only. */}
-                  <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur">
+                  <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur lg:flex-nowrap lg:gap-2 lg:p-2.5 [&>*]:shrink-0">
                     {questionCompleted ? (
                       <button
                         ref={nextButtonRef}
@@ -2420,6 +2421,7 @@ export default function Teacher() {
                       {showBoard ? 'Hide drawing board' : '✏️ Drawing board'}
                     </button>
                     <AskTeacher
+                      className="min-h-[52px] px-5 py-3 text-base sm:px-4 sm:text-[15px]"
                       voiceURI={voiceURI}
                       context={{
                         parentId: user?.id ?? '',
