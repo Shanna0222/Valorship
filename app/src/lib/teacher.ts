@@ -65,6 +65,8 @@ export function recommendQueue(
   subject: Subject,
   gradeBand: GradeBand,
   count = 5,
+  /** Skills already completed today — never re-recommend them today. */
+  excludeSkillIds?: Set<string>,
 ): Recommendation[] {
   const levelBySkillId = new Map(studentSkills.map((ss) => [ss.skill_id, ss.level]));
   const levelOf = (skill: Skill): MasteryLevel => levelBySkillId.get(skill.id) ?? 'Not Introduced';
@@ -82,6 +84,7 @@ export function recommendQueue(
   const queued = new Set<string>();
   const push = (skill: Skill, reason: string) => {
     if (queued.has(skill.id) || queue.length >= count) return;
+    if (excludeSkillIds?.has(skill.id)) return;
     queued.add(skill.id);
     queue.push({ skill, level: levelOf(skill), reason });
   };
