@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconSpeaker, IconStop, IconTeacher } from '../ui';
 import { isSpeechSupported, speak, stopSpeaking } from '../../lib/speech';
@@ -61,6 +61,8 @@ export default function AskTeacher({
     return () => window.clearTimeout(t);
   }, [pulse]);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const answerRef = useRef<HTMLDivElement>(null);
+  const inputId = useId();
   const speechSupported = isSpeechSupported();
   const isTest = context.mode === 'friday-test';
 
@@ -82,6 +84,12 @@ export default function AskTeacher({
   useEffect(() => {
     if (open) closeRef.current?.focus();
   }, [open]);
+
+  // The answer renders below the options/words — scroll it into view so a
+  // tap never looks like nothing happened.
+  useEffect(() => {
+    if (answer) answerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [answer]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,12 +140,11 @@ export default function AskTeacher({
   const optionClass =
     'min-h-[60px] rounded-3xl border-2 border-gold-300 bg-gold-50 px-5 py-3.5 text-left text-[17px] font-bold text-navy-900 transition hover:border-gold-500 hover:bg-gold-100 focus:outline-none focus:ring-4 focus:ring-gold-300';
 
-  const content = (
-    <>
+  const button = (
       <button
         type="button"
         data-testid={variant === 'floating' ? 'ask-teacher-floating' : undefined}
-        onClick={() => setOpen(true)}
+        onClick={() => { stopSpeaking(); setOpen(true); }}
         aria-haspopup="dialog"
         aria-label="Ask the Teacher a question"
         className={
@@ -150,8 +157,9 @@ export default function AskTeacher({
         Ask the Teacher
       </button>
 
-      {open && (
-        <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label="Ask the Teacher">
+  );
+  const panel = open ? (
+        <div className="fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-label="Ask the Teacher">
           <button
             type="button"
             aria-label="Close Ask the Teacher"
@@ -269,12 +277,12 @@ export default function AskTeacher({
               )}
 
               <div className="mt-6">
-                <label htmlFor="ask-own-question" className="font-display text-lg font-semibold text-navy-900">
+                <label htmlFor={inputId} className="font-display text-lg font-semibold text-navy-900">
                   ✏️ Ask your own question
                 </label>
                 <div className="mt-2.5 flex gap-2.5">
                   <input
-                    id="ask-own-question"
+                    id={inputId}
                     type="text"
                     value={ownQuestion}
                     onChange={(e) => setOwnQuestion(e.target.value)}
@@ -297,7 +305,7 @@ export default function AskTeacher({
               </div>
 
               {answer && (
-                <div className="mt-6 rounded-3xl border-2 border-emerald-200 bg-emerald-50 px-5 py-5" aria-live="polite">
+                <div ref={answerRef} className="mt-6 scroll-mt-24 rounded-3xl border-2 border-emerald-200 bg-emerald-50 px-5 py-5" aria-live="polite">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="font-display text-xl font-semibold text-emerald-900">
                       {answer.title}
@@ -344,13 +352,18 @@ export default function AskTeacher({
             </div>
           </div>
         </div>
-      )}
+  ) : null;
+
+  // The PANEL always portals straight onto <body>. Inline Ask buttons live
+  // inside overflow-hidden cards with entrance animations (transform fill
+  // 'both') and sticky tool bars with backdrop-blur — each of those creates
+  // a containing block/clip for fixed descendants, so a non-portaled panel
+  // opens trapped inside the card/bar and looks like tapping did nothing.
+  // The floating button portals too, so it stays pinned to the corner.
+  return (
+    <>
+      {variant === 'floating' ? createPortal(button, document.body) : button}
+      {panel ? createPortal(panel, document.body) : null}
     </>
   );
-
-  // Floating variant renders through a portal straight onto <body> so no
-  // ancestor transform/filter/overflow/stacking context in the page layout
-  // can trap, clip, or bury the fixed button — it is always in the DOM and
-  // always pinned to the viewport corner.
-  return variant === 'floating' ? createPortal(content, document.body) : content;
 }
