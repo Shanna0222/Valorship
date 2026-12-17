@@ -47,7 +47,6 @@ import {
   IconStudents,
   IconTeacher,
   LoadingState,
-  PageHeader,
   ValorCoin,
 } from '../components/ui';
 import { COIN_AWARDS, awardCoins } from '../lib/rewards';
@@ -282,6 +281,11 @@ export default function Teacher() {
   const [nowSpeakingVoice, setNowSpeakingVoice] = useState<string | null>(() => getCurrentVoiceName());
   useEffect(() => onCurrentVoiceChanged(setNowSpeakingVoice), []);
   const [showBoard, setShowBoard] = useState(false);
+  // Focus mode (Dec 17): lesson/practice show only the work + its tools.
+  // Everything else lives behind More / Change subject / collapsed sections.
+  const [showMore, setShowMore] = useState(false);
+  const [showSubjects, setShowSubjects] = useState(false);
+  const [showLessonBoard, setShowLessonBoard] = useState(false);
 
   // Practice session state ---------------------------------------------------
   const [phase, setPhase] = useState<Phase>('lesson');
@@ -1374,15 +1378,25 @@ export default function Teacher() {
 
   return (
     <div className="pb-24 sm:pb-20">
-      <PageHeader
-        eyebrow="AI Teacher + workbook"
-        title="AI Teacher"
-        subtitle={
-          isStudentPortal
-            ? 'Your teacher teaches the lesson first, then you practice what you learned. Earn Valor Coins for first-try answers!'
-            : 'Your teacher picks the next skill, teaches a short lesson, then your student practices in their workbook and types in their answers. Grades post to the gradebook automatically — you decide mastery.'
-        }
-      />
+      {/* Focus mode: slim top bar only — the lesson is the page. */}
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-navy-900">AI Teacher</h1>
+        {student && (
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-navy-700">
+            <ValorCoin className="h-5 w-5" /> {student.coins} Valor Coins
+          </span>
+        )}
+        <span className="ml-auto flex flex-wrap gap-2">
+          {tab === 'teacher' && (
+            <button type="button" onClick={() => setShowSubjects((v) => !v)} aria-expanded={showSubjects} className="btn-ghost min-h-[48px] px-5 py-2.5 text-[15px]">
+              Change subject{subject ? `: ${subject}` : ''}
+            </button>
+          )}
+          <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore} className="btn-ghost min-h-[48px] px-5 py-2.5 text-[15px]">
+            ☰ More{showMore ? ' — close' : ''}
+          </button>
+        </span>
+      </div>
 
       {error && <div className="alert-error mt-6">{error}</div>}
       <BreakBanner studentId={student?.id ?? null} studentName={student?.first_name} showUpcoming />
@@ -1412,7 +1426,7 @@ export default function Teacher() {
       ) : (
         <>
           {/* Teacher / Multiplication tabs ---------------------------------- */}
-          <div className="animate-fade-up mt-8 flex flex-wrap gap-2" role="tablist" aria-label="AI Teacher sections">
+          <div className="animate-fade-up mt-4 flex flex-wrap gap-2" role="tablist" aria-label="AI Teacher sections">
             <button
               type="button"
               role="tab"
@@ -1457,8 +1471,9 @@ export default function Teacher() {
             </button>
           </div>
 
-          {/* Student + subject controls ------------------------------------ */}
-          <div className="card animate-fade-up mt-8 p-5 sm:p-6" style={{ animationDelay: '80ms' }}>
+          {/* Student + subject controls — behind "Change subject" ----------- */}
+          {showSubjects && (
+          <div className="card animate-fade-up mt-4 p-5 sm:p-6">
             <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
               {!isStudentPortal && (
               <label className="label">
@@ -1483,7 +1498,7 @@ export default function Teacher() {
                     <button
                       key={s}
                       type="button"
-                      onClick={() => handleSubjectChange(s)}
+                      onClick={() => { handleSubjectChange(s); setShowSubjects(false); }}
                       aria-pressed={subject === s}
                       className={`chip-filter inline-flex items-center gap-2 ${
                         subject === s
@@ -1505,9 +1520,11 @@ export default function Teacher() {
               )}
             </div>
           </div>
+          )}
 
-          {/* Teacher voice controls ---------------------------------------- */}
-          <div className="card animate-fade-up mt-6 px-5 py-4 sm:px-6" style={{ animationDelay: '110ms' }}>
+          {/* Teacher voice controls — inside More -------------------------- */}
+          {showMore && (
+          <div className="card animate-fade-up mt-4 px-5 py-4 sm:px-6">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
               <span className="inline-flex items-center gap-2.5 font-display text-lg font-semibold text-navy-900">
                 <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
@@ -1649,9 +1666,10 @@ export default function Teacher() {
               )}
             </div>
           </div>
+          )}
 
-          {/* P5 insight: recent low scores + review help ------------------- */}
-          {insights.map((insight) => {
+          {/* P5 insight: review help — inside More, not above the lesson --- */}
+          {showMore && insights.map((insight) => {
             const skill = insight.skill;
             const prereq = skill?.prerequisite_skill_id
               ? skillById.get(skill.prerequisite_skill_id)
@@ -1768,7 +1786,7 @@ export default function Teacher() {
               </section>
             );
           })}
-          {showPositiveInsight && (
+          {showMore && showPositiveInsight && (
             <section className="card animate-fade-up mt-6 border-emerald-200 bg-emerald-50/70 px-6 py-4 sm:px-8" aria-label="Recent scores look strong">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[15px] font-medium leading-relaxed text-emerald-900">
@@ -1842,13 +1860,13 @@ export default function Teacher() {
               />
             </div>
           ) : (
-          <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="mx-auto mt-5 w-full max-w-3xl">
             {/* Main column: lesson / practice / results --------------------- */}
             <div className="min-w-0">
               {phase === 'lesson' && activeSkill && (
                 <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 overflow-hidden" style={{ animationDelay: '140ms' }}>
                   <div className="navy-panel px-6 py-6 text-white sm:px-8">
-                    <div className="relative flex items-start gap-4">
+                    <div className="relative flex flex-wrap items-start gap-4">
                       <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
                         <IconTeacher className="h-8 w-8" />
                       </span>
@@ -1872,14 +1890,35 @@ export default function Teacher() {
                             </span>
                           )}
                           <span className={`pill ${LEVEL_PILLS[activeLevel]}`}>{activeLevel}</span>
+                          <SavedIndicator status={saveStatus} />
                         </div>
+                      </div>
+                      <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
+                        {speechSupported && (
+                          <button type="button" onClick={speaking === 'lesson' ? stopTeacherVoice : speakLesson} className="btn-ghost min-h-[48px] px-5 py-2.5 text-[15px]">
+                            {speaking === 'lesson' ? <><IconStop className="h-5 w-5" /> Stop</> : <><IconSpeaker className="h-5 w-5" /> Listen</>}
+                          </button>
+                        )}
+                        <AskTeacher
+                          voiceURI={voiceURI}
+                          context={{
+                            parentId: user?.id ?? '',
+                            studentId: selectedStudent ?? '',
+                            studentName,
+                            skill: activeSkill,
+                            lesson,
+                            question: null,
+                            mode: 'lesson',
+                            attempts: 0,
+                            completed: false,
+                          }}
+                        />
                       </div>
                     </div>
                   </div>
 
                   <div className="px-6 py-6 sm:px-8">
                     <p className="mb-4 flex flex-wrap items-center gap-2 text-sm text-navy-500">
-                      <SavedIndicator status={saveStatus} />
                       <span
                         className={`pill ${
                           lessonStatus === 'done'
@@ -1900,26 +1939,6 @@ export default function Teacher() {
                       <>
                         {/* Hook */}
                         <p className="text-lg leading-relaxed text-navy-800">{lesson.hook}</p>
-                        <div className="mt-5 flex flex-wrap items-center gap-4 rounded-3xl border-2 border-dashed border-gold-300 bg-gold-50/70 px-5 py-4">
-                          <p className="min-w-[200px] flex-1 text-[16px] font-semibold leading-relaxed text-navy-800">
-                            Confused about anything, {studentName}? Raise your hand — your teacher
-                            can explain it another way.
-                          </p>
-                          <AskTeacher
-                            voiceURI={voiceURI}
-                            context={{
-                              parentId: user?.id ?? '',
-                              studentId: selectedStudent ?? '',
-                              studentName,
-                              skill: activeSkill,
-                              lesson,
-                              question: null,
-                              mode: 'lesson',
-                              attempts: 0,
-                              completed: false,
-                            }}
-                          />
-                        </div>
 
                         <p className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full bg-navy-900 px-4 py-2 text-[15px] font-bold text-white">
                           <IconSparkle className="h-4 w-4 text-gold-300" />
@@ -2124,19 +2143,28 @@ export default function Teacher() {
                       </div>
                     )}
 
-                    <div className="mt-7 flex flex-wrap gap-3">
+                    {showLessonBoard && (
+                      <div className="mt-6">
+                        <DrawingBoard key={`lesson-${activeSkill.id}`} showSendButton={false} />
+                      </div>
+                    )}
+                    {/* Sticky tool bar: only the tools for this moment. */}
+                    <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur">
                       {speechSupported &&
                         (speaking === 'lesson' ? (
-                          <button type="button" onClick={stopTeacherVoice} className="btn-navy px-7 py-3.5 text-base">
+                          <button type="button" onClick={stopTeacherVoice} className="btn-navy min-h-[52px] px-5 py-3 text-base">
                             <IconStop className="h-5 w-5" />
-                            Stop teacher voice
+                            Stop
                           </button>
                         ) : (
-                          <button type="button" onClick={speakLesson} className="btn-navy px-7 py-3.5 text-base">
+                          <button type="button" onClick={speakLesson} className="btn-navy min-h-[52px] px-5 py-3 text-base">
                             <IconSpeaker className="h-6 w-6" />
-                            Listen to your teacher
+                            Listen
                           </button>
                         ))}
+                      <button type="button" onClick={() => setShowLessonBoard((v) => !v)} aria-pressed={showLessonBoard} className="btn-ghost min-h-[52px] px-5 py-3 text-base">
+                        {showLessonBoard ? 'Hide drawing board' : '✏️ Drawing board'}
+                      </button>
                       <AskTeacher
                         voiceURI={voiceURI}
                         context={{
@@ -2167,6 +2195,10 @@ export default function Teacher() {
                           ? `Resume workbook practice — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
                           : 'Start workbook practice'}
                       </button>
+                    </div>
+                    <details className="mt-3">
+                      <summary className="cursor-pointer text-sm font-semibold text-navy-600">More lesson options</summary>
+                      <div className="mt-2.5 flex flex-wrap gap-2.5">
                       {hasSavedPractice && (
                         <button
                           type="button"
@@ -2190,7 +2222,8 @@ export default function Teacher() {
                         <IconPrinter className="h-5 w-5" />
                         Print worksheet
                       </button>
-                    </div>
+                      </div>
+                    </details>
                     <p className="mt-3.5 flex flex-wrap items-center gap-2 text-sm text-navy-500">
                       <SavedIndicator />
                       {hasSavedPractice
@@ -2257,44 +2290,6 @@ export default function Teacher() {
 
                   <p className="mt-6 whitespace-pre-wrap font-display text-2xl font-semibold leading-snug text-navy-900 sm:text-[1.7rem]">
                     {currentQuestion.prompt}
-                  </p>
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <AskTeacher
-                      voiceURI={voiceURI}
-                      context={{
-                        parentId: user?.id ?? '',
-                        studentId: selectedStudent ?? '',
-                        studentName,
-                        skill: activeSkill,
-                        lesson,
-                        question: currentQuestion,
-                        mode: 'practice',
-                        attempts,
-                        completed: questionCompleted,
-                      }}
-                    />
-                    {speechSupported && (
-                      <button
-                        type="button"
-                        onClick={speaking === 'question' ? stopTeacherVoice : speakQuestion}
-                        className="btn-ghost min-h-[52px] px-6 py-3 text-base"
-                        aria-label="Hear this question read aloud"
-                      >
-                        {speaking === 'question' ? (
-                          <>
-                            <IconStop className="h-5 w-5" /> Stop voice
-                          </>
-                        ) : (
-                          <>
-                            <IconSpeaker className="h-6 w-6" /> Hear the question
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                  <p className="mt-2.5 text-sm font-medium text-navy-500">
-                    If you would like help, tap 🙋 Ask the Teacher for an explanation, an
-                    example, or a hint. Help is always allowed in practice.
                   </p>
 
                   {currentQuestion.kind === 'choice' ? (
@@ -2392,7 +2387,8 @@ export default function Teacher() {
                     </div>
                   )}
 
-                  <div className="mt-7 flex flex-wrap gap-3">
+                  {/* Sticky tool bar: answer tools only. */}
+                  <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur">
                     {questionCompleted ? (
                       <button
                         ref={nextButtonRef}
@@ -2423,6 +2419,43 @@ export default function Teacher() {
                     >
                       {showBoard ? 'Hide drawing board' : '✏️ Drawing board'}
                     </button>
+                    <AskTeacher
+                      voiceURI={voiceURI}
+                      context={{
+                        parentId: user?.id ?? '',
+                        studentId: selectedStudent ?? '',
+                        studentName,
+                        skill: activeSkill,
+                        lesson,
+                        question: currentQuestion,
+                        mode: 'practice',
+                        attempts,
+                        completed: questionCompleted,
+                      }}
+                    />
+                    {speechSupported && (
+                      <button
+                        type="button"
+                        onClick={speaking === 'question' ? stopTeacherVoice : speakQuestion}
+                        className="btn-ghost min-h-[52px] px-6 py-3 text-base"
+                        aria-label="Hear this question read aloud"
+                      >
+                        {speaking === 'question' ? (
+                          <>
+                            <IconStop className="h-5 w-5" /> Stop voice
+                          </>
+                        ) : (
+                          <>
+                            <IconSpeaker className="h-6 w-6" /> Hear the question
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                  </div>
+                  <details className="mt-3">
+                    <summary className="cursor-pointer text-sm font-semibold text-navy-600">More practice options</summary>
+                    <div className="mt-2.5 flex flex-wrap gap-2.5">
                     <button type="button" onClick={resetToLesson} className="btn-ghost px-6 py-3.5 text-base">
                       Back to lesson (answers stay saved)
                     </button>
@@ -2441,7 +2474,8 @@ export default function Teacher() {
                     >
                       Start over
                     </button>
-                  </div>
+                    </div>
+                  </details>
 
                   {showBoard && (
                     <div className="mt-6">
@@ -2622,7 +2656,9 @@ export default function Teacher() {
 
               {/* Evidence log (parent portal only) ------------------------- */}
               {!isStudentPortal && (
-              <section className="card animate-fade-up mt-6 px-6 py-6 sm:px-8" style={{ animationDelay: '200ms' }}>
+              <details className="card animate-fade-up mt-6 px-6 py-5 sm:px-8">
+                <summary className="cursor-pointer font-display text-lg font-semibold text-navy-900">Parent: recent practice evidence</summary>
+              <section className="mt-4">
                 <h3 className="section-title">Recent workbook practice</h3>
                 <p className="mt-1 text-sm text-navy-500">
                   Evidence of {studentName}'s work — saved for your records and reports.
@@ -2672,16 +2708,24 @@ export default function Teacher() {
                   </ul>
                 )}
               </section>
+              </details>
               )}
 
-              {/* Ask-the-Teacher log (parent portal only) ----------------- */}
+              {/* Ask-the-Teacher log — collapsed, parent only -------------- */}
               {!isStudentPortal && student && (
-                <RecentTeacherQuestions student={student} />
+                <details className="card animate-fade-up mt-4 px-6 py-5 sm:px-8">
+                  <summary className="cursor-pointer font-display text-lg font-semibold text-navy-900">Parent: questions {studentName} asked the teacher</summary>
+                  <div className="mt-4"><RecentTeacherQuestions student={student} /></div>
+                </details>
               )}
             </div>
 
-            {/* Side column: up next + search -------------------------------- */}
-            <aside className="space-y-6">
+            {/* Up next + search — collapsed below the lesson, not beside it. */}
+            <details className="card animate-fade-up mt-6 px-5 py-5">
+              <summary className="cursor-pointer font-display text-lg font-semibold text-navy-900">
+                Up next &amp; choose a different skill
+              </summary>
+            <aside className="mt-5 space-y-6">
               <section className="card animate-fade-up px-5 py-5" style={{ animationDelay: '180ms' }}>
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
@@ -2808,6 +2852,7 @@ export default function Teacher() {
                 )}
               </section>
             </aside>
+            </details>
           </div>
           )}
         </>
