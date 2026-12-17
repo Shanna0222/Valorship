@@ -212,7 +212,7 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     label: 'Female teacher — warm and calm',
     gender: 'female',
     pitch: 1,
-    rate: 0.95,
+    rate: 0.92,
   },
   {
     id: 'profile:female-gentle',
@@ -226,7 +226,7 @@ export const TEACHER_VOICE_PROFILES: TeacherVoiceProfile[] = [
     label: 'Male teacher — calm and steady',
     gender: 'male',
     pitch: 1,
-    rate: 0.95,
+    rate: 0.92,
   },
   {
     id: 'profile:male-deep',
@@ -258,7 +258,7 @@ export function resolveVoice(
   voices: SpeechSynthesisVoice[],
   selection?: string | null,
 ): ResolvedVoice {
-  const fallback: ResolvedVoice = { voice: null, pitch: 1, rate: 0.95 };
+  const fallback: ResolvedVoice = { voice: null, pitch: 1, rate: 0.92 };
   if (voices.length === 0) return fallback;
 
   const profile = TEACHER_VOICE_PROFILES.find((p) => p.id === selection);
@@ -283,20 +283,15 @@ export function resolveVoice(
   if (selection) {
     const chosen = voices.find((voice) => voice.voiceURI === selection);
     if (chosen) {
-      // If they picked a network voice (crackles on ChromeOS) and a local
-      // voice of the same gender exists, quietly use the local one.
-      if (!chosen.localService) {
-        const localTwin = voices
-          .filter((v) => v.localService && voiceGender(v) === voiceGender(chosen))
-          .sort((a, b) => qualityScore(b) - qualityScore(a))[0];
-        if (localTwin) return { voice: localTwin, pitch: 1, rate: 0.95 };
-      }
-      return { voice: chosen, pitch: 1, rate: 0.95 };
+      // Respect a manually picked voice EXACTLY. Substituting a "similar"
+      // local voice (previous fix) could silently land on a bad/glitchy
+      // voice the parent never chose, and made Test results meaningless.
+      return { voice: chosen, pitch: 1, rate: 0.92 };
     }
   }
 
   const voice = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
-  return { voice, pitch: 1, rate: 0.95 };
+  return { voice, pitch: 1, rate: 0.92 };
 }
 
 /** The chosen voice, or the warmest English voice available. */
@@ -336,6 +331,19 @@ let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSpokenText = '';
 let lastSpokenAt = 0;
 let endCallbacks: Array<() => void> = [];
+let currentVoiceName: string | null = null;
+const currentVoiceListeners = new Set<(name: string | null) => void>();
+function setCurrentVoiceName(name: string | null): void {
+  if (currentVoiceName === name) return;
+  currentVoiceName = name;
+  currentVoiceListeners.forEach((cb) => { try { cb(name); } catch { /* ignore */ } });
+}
+/** Name of the voice actually speaking right now (for the voice card). */
+export function getCurrentVoiceName(): string | null { return currentVoiceName; }
+export function onCurrentVoiceChanged(cb: (name: string | null) => void): () => void {
+  currentVoiceListeners.add(cb);
+  return () => { currentVoiceListeners.delete(cb); };
+}
 
 export interface SpeakOptions {
   voiceURI?: string | null;
@@ -352,25 +360,36 @@ function fireEndCallbacks(): void {
   });
 }
 
-/** Merge sentences into ~200-char chunks: fewer utterances = fewer gaps. */
+/** Clause-level chunks of ~70-90 chars. Long utterances glitch/cut out on
+ *  ChromeOS Google voices; short clauses with a breath between them are
+ *  the cleanest narration we have found (Dec 16, third attempt). */
 function chunkText(cleaned: string): string[] {
-  const sentences = cleaned.split(/(?<=[.!?])\s+/).map((c) => c.trim()).filter(Boolean);
-  const chunks: string[] = [];
-  let current = '';
-  for (const sentence of sentences) {
-    if (current && (current.length + sentence.length + 1) > 150) {
-      chunks.push(current);
-      current = sentence;
-    } else {
-      current = current ? `${current} ${sentence}` : sentence;
-    }
-    while (current.length > 180) {
-      const cut = current.lastIndexOf(' ', 180);
-      chunks.push(current.slice(0, cut > 80 ? cut : 180));
-      current = current.slice(cut > 80 ? cut + 1 : 180);
+  const MAX = 90;
+  const pieces: string[] = [];
+  for (const sentence of cleaned.split(/(?<=[.!?])\s+/).map((c) => c.trim()).filter(Boolean)) {
+    // Split long sentences at clause boundaries, keeping the punctuation.
+    const clauses = sentence.split(/(?<=[,;:])\s+/).map((c) => c.trim()).filter(Boolean);
+    for (const clause of clauses) {
+      let rest = clause;
+      while (rest.length > MAX) {
+        const cut = rest.lastIndexOf(' ', MAX);
+        const at = cut > 40 ? cut : MAX;
+        pieces.push(rest.slice(0, at).trim());
+        rest = rest.slice(at).trim();
+      }
+      if (rest) pieces.push(rest);
     }
   }
-  if (current) chunks.push(current);
+  // Merge tiny neighbours up to ~90 chars so it does not sound choppy.
+  const chunks: string[] = [];
+  for (const piece of pieces) {
+    const last = chunks[chunks.length - 1];
+    if (last && last.length + piece.length + 1 <= MAX) {
+      chunks[chunks.length - 1] = `${last} ${piece}`;
+    } else {
+      chunks.push(piece);
+    }
+  }
   return chunks;
 }
 
@@ -420,7 +439,7 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
   const resolved = resolveVoice(getEnglishVoices(), options.voiceURI);
   const voice = resolved.voice;
   const chunks = chunkText(cleaned);
-  const rate = Math.min(1, Math.max(0.85, options.rate ?? resolved.rate ?? 0.95));
+  const rate = Math.min(1, Math.max(0.85, options.rate ?? resolved.rate ?? 0.92));
 
   // Drain delay: longer when we actually interrupted a voice.
   pendingTimer = setTimeout(() => {
@@ -433,27 +452,16 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
     // utterances hit Chrome's ~15-second cutoff bug.
     let index = 0;
     let watchdog: ReturnType<typeof setTimeout> | null = null;
-    // Chrome sometimes silently pauses long speech; a gentle resume()
-    // keepalive while we are speaking prevents the stall. Harmless if
-    // it was not paused.
-    const keepalive = setInterval(() => {
-      if (generation !== speechGeneration) {
-        clearInterval(keepalive);
-        return;
-      }
-      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-    }, 5000);
+    // NO pause/resume keepalive: resume() pokes glitch ChromeOS audio.
 
     const finishAll = () => {
-      clearInterval(keepalive);
       if (watchdog) clearTimeout(watchdog);
-      if (generation === speechGeneration) fireEndCallbacks();
+      if (generation === speechGeneration) { setCurrentVoiceName(null); fireEndCallbacks(); }
     };
 
     const speakNext = () => {
       if (generation !== speechGeneration) {
-        clearInterval(keepalive);
-        return;
+          return;
       }
       if (index >= chunks.length) {
         finishAll();
@@ -468,7 +476,7 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
         if (watchdog) clearTimeout(watchdog);
         // Small breath between sentences; also lets the audio drain so
         // sentences never overlap.
-        setTimeout(speakNext, 90);
+        setTimeout(speakNext, 150);
       };
       const utterance = new window.SpeechSynthesisUtterance(chunk);
       if (voice) {
@@ -480,6 +488,7 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
       utterance.rate = rate;
       utterance.pitch = 1; // natural pitch only — shifting = static
       utterance.volume = 1;
+      utterance.onstart = () => { if (generation === speechGeneration) setCurrentVoiceName(voice ? voice.name : 'Browser default voice'); };
       utterance.onend = advance;
       utterance.onerror = (event) => {
         if (event.error === 'interrupted' || event.error === 'canceled') return;
@@ -487,8 +496,17 @@ export function speak(text: string, options: SpeakOptions = {}): boolean {
       };
       // Watchdog: if onend never fires (known Chrome bug), move on after
       // roughly the time this chunk should take (~14 chars/sec at rate 1).
-      const expectedMs = (chunk.length / (14 * rate)) * 1000 + 5000;
-      watchdog = setTimeout(advance, expectedMs);
+      const expectedMs = (chunk.length / (9 * rate)) * 1000 + 6000;
+      const watchdogTick = () => {
+        // Still talking? It is just slow — re-arm, never queue the next
+        // chunk on top of a live utterance (that pile-up glitches).
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          watchdog = setTimeout(watchdogTick, 3000);
+          return;
+        }
+        advance();
+      };
+      watchdog = setTimeout(watchdogTick, expectedMs);
       window.speechSynthesis.speak(utterance);
     };
     speakNext();
@@ -505,6 +523,7 @@ export function stopSpeaking(): void {
   lastSpokenText = '';
   lastSpokenAt = 0;
   endCallbacks = [];
+  setCurrentVoiceName(null);
   if (isSpeechSupported()) window.speechSynthesis.cancel();
 }
 
