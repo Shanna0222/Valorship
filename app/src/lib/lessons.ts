@@ -1,6 +1,7 @@
 import type { Skill } from './types';
 import { gradeNumber } from './teacher';
 import { courseSkillByCode, type CourseSkill } from './courseCatalog';
+import { movementStep, type MovementStep } from './movement';
 
 /* ---------------------------------------------------------------------------
    AI Teacher lesson engine.
@@ -33,7 +34,7 @@ export type LessonVisualSpec =
   | { kind: 'keyboard'; caption: string }
   | { kind: 'musicStaff'; caption: string }
   | { kind: 'sceneLabels'; caption: string }
-  | { kind: 'movement'; caption: string; steps?: { icon: string; label: string; note: string }[] }
+  | { kind: 'movement'; caption: string; steps?: MovementStep[] }
   | { kind: 'wordTiles'; words: string[]; caption: string };
 
 export interface LessonVocab {
@@ -2424,8 +2425,8 @@ function peYoungLesson(c: Ctx, course: CourseSkill): LessonDraft {
     visualTitle: course.name,
     visual: {
       kind: 'movement',
-      caption: '👀 Look at the picture cards and do each move, one at a time. Warm up first, cool down last, parent nearby.',
-      steps: facts.map((f, i) => ({ icon: PE_ICONS[i % PE_ICONS.length], label: f.term, note: f.example })),
+      caption: '▶ Watch the example for each move, then copy it — one move at a time. Warm up first, cool down last, parent nearby.',
+      steps: facts.map((f, i) => movementStep(PE_ICONS[i % PE_ICONS.length], f.term, f.example)),
     },
     guided: [
       { prompt: `Stand up and try it: ${facts[0].term}. ${facts[0].definition}. Did you do it?`, hint: `Try this: ${facts[0].example}.`, answer: 'Yes — I did it!', explanation: `Great moving! ${facts[0].term}: ${facts[0].definition}.` },
@@ -2516,7 +2517,7 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
         : course.subject === 'Music'
           ? { kind: 'musicStaff', caption: '👀 Look at the picture: notes climb the staff C-D-E-F-G. Higher on the staff means a higher sound.' }
           : course.subject === 'Physical Education'
-            ? { kind: 'movement', caption: '👀 Look at the picture and move like it: stand tall, jump, land soft, repeat. Warm up first, parent nearby.' }
+            ? { kind: 'movement', caption: '▶ Watch the example and move like it: stand tall, jump, land soft, repeat. Warm up first, parent nearby.' }
             : course.subject === 'Typing & Keyboarding'
               ? { kind: 'keyboard', caption: '👀 Look at the picture: gold keys are home row. Left hand A-S-D-F, right hand J-K-L-;. Feel the bumps on F and J without looking.' }
               : undefined,

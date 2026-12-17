@@ -2,6 +2,7 @@ import type { Skill } from './types';
 import { gradeNumber } from './teacher';
 import { getTaughtFacts, type LessonFact, type LessonVisualSpec } from './lessons';
 import { courseSkillByCode } from './courseCatalog';
+import { movementStep } from './movement';
 
 /* ---------------------------------------------------------------------------
    Workbook practice generator.
@@ -1326,25 +1327,26 @@ function mapPictureQuestions(): PracticeQuestion[] {
 function peWorkoutSet(skill: Skill, count: number): PracticeQuestion[] {
   const course = courseSkillByCode(skill.skill_code);
   const facts = getTaughtFacts(skill).filter((f) => f.term && f.definition);
-  const visual: LessonVisualSpec = {
-    kind: 'movement',
-    caption: '👀 Your move cards — do each move, then check it off.',
-    steps: facts.map((f, i) => ({ icon: ['🏃', '🤸', '🦵', '🧘'][i % 4], label: f.term, note: f.example })),
-  };
   const qs: PracticeQuestion[] = [];
-  // Did-it log: one check-off per taught move.
-  for (const f of facts) {
+  // Did-it log: one check-off per taught move, each with its own animated
+  // demo (mini example above the question — watch it, do it, check it off).
+  facts.forEach((f, i) => {
+    const visual: LessonVisualSpec = {
+      kind: 'movement',
+      caption: '▶ Watch the example, do the move, then check it off.',
+      steps: [movementStep(['🏃', '🤸', '🦵', '🧘'][i % 4], f.term, f.example)],
+    };
     qs.push({
       ...choiceQ(
-        `✅ Workout log — do it now: ${f.term}. ${f.definition}. (${f.example}) Did you do it?`,
+        `✅ Workout log — watch the example, then do it now: ${f.term}. ${f.definition}. (${f.example}) Did you do it?`,
         '✅ I did it!',
         ['Not yet'],
-        `Try it: ${f.example}. Slow and steady, land soft, breathe.`,
+        `Watch the example, then try it: ${f.example}. Slow and steady, land soft, breathe.`,
         `Logged! ${f.term}: ${f.definition}.`,
       ),
       visual,
     });
-  }
+  });
   // Simple form questions, only from taught move cards.
   for (const f of facts.slice(0, 3)) {
     qs.push(choiceQ(
