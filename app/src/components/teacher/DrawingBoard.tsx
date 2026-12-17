@@ -25,6 +25,7 @@ export default function DrawingBoard({
   suggestedGroups,
   groupHint,
   sendSelected = false,
+  showSendButton = true,
   initialDrawing = null,
   onSendSelectedChange,
   onDrawingChange,
@@ -34,6 +35,8 @@ export default function DrawingBoard({
   groupHint?: string;
   /** True when Rhea tapped "Send drawing with my answer" for this question. */
   sendSelected?: boolean;
+  /** False for a plain scratch pad (lesson) with no answer to send with. */
+  showSendButton?: boolean;
   /** Previously selected drawing to restore (autosave / refresh). */
   initialDrawing?: string | null;
   onSendSelectedChange?: (selected: boolean, dataUrl: string | null) => void;
@@ -376,6 +379,8 @@ export default function DrawingBoard({
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
       />
+      {showSendButton && (
+      <>
       <button
         type="button"
         onClick={toggleSend}
@@ -395,6 +400,8 @@ export default function DrawingBoard({
           ? 'Your parent will see this drawing with your answer. Tap again if you change your mind.'
           : 'Want your parent to see your work? Tap the gold button, then submit your answer.'}
       </p>
+      </>
+      )}
       <p className="mt-2.5 text-[13px] text-navy-500">
         Tip: for division, stamp the groups first, then share dots one at a time into each
         circle. For multiplication, draw equal groups or an array of dots.
