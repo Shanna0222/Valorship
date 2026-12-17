@@ -608,8 +608,8 @@ function SceneLabelsVisual() {
   );
 }
 
-function MovementVisual() {
-  const steps = [
+function MovementVisual({ customSteps }: { customSteps?: { icon: string; label: string; note: string }[] }) {
+  const steps = customSteps && customSteps.length > 0 ? customSteps : [
     { icon: '🧍', label: 'Stand tall', note: 'feet apart, arms up' },
     { icon: '🤸', label: 'Jumping jack', note: 'jump, arms overhead' },
     { icon: '🦵', label: 'Land soft', note: 'knees bent, quiet feet' },
@@ -617,7 +617,7 @@ function MovementVisual() {
   ];
   return (
     <div className="w-full max-w-2xl" role="img" aria-label="Movement picture: stand tall, jumping jack, land soft with bent knees, repeat with steady rhythm.">
-      <p className="mb-3 text-center font-display text-xl font-bold text-navy-900">🏃 Move like the picture</p>
+      <p className="mb-3 text-center font-display text-xl font-bold text-navy-900">🏃 Do each move</p>
       <div className="flex flex-wrap items-stretch justify-center gap-2">
         {steps.map((s, i) => (
           <div key={s.label} className="flex items-center gap-2">
@@ -765,7 +765,7 @@ export default function LessonVisual({ visual }: { visual: LessonVisualSpec }) {
     case 'sceneLabels':
       return (<Frame caption={visual.caption}><SceneLabelsVisual /></Frame>);
     case 'movement':
-      return (<Frame caption={visual.caption}><MovementVisual /></Frame>);
+      return (<Frame caption={visual.caption}><MovementVisual customSteps={visual.steps} /></Frame>);
     case 'wordTiles':
       return (<Frame caption={visual.caption}><WordTilesVisual words={visual.words} /></Frame>);
     case 'diagram':
