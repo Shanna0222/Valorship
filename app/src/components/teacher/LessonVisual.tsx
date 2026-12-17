@@ -1,4 +1,6 @@
 import type { LessonVisualSpec } from '../../lib/lessons';
+import MovementDemo from './MovementDemo';
+import { movementStep, type MovementStep } from '../../lib/movement';
 
 /* Inline SVG visual models for AI Teacher lessons. No external images. */
 
@@ -608,30 +610,14 @@ function SceneLabelsVisual() {
   );
 }
 
-function MovementVisual({ customSteps }: { customSteps?: { icon: string; label: string; note: string }[] }) {
+function MovementVisual({ customSteps }: { customSteps?: MovementStep[] }) {
   const steps = customSteps && customSteps.length > 0 ? customSteps : [
-    { icon: '🧍', label: 'Stand tall', note: 'feet apart, arms up' },
-    { icon: '🤸', label: 'Jumping jack', note: 'jump, arms overhead' },
-    { icon: '🦵', label: 'Land soft', note: 'knees bent, quiet feet' },
-    { icon: '🔁', label: 'Repeat', note: 'steady rhythm, breathe' },
+    movementStep('🧍', 'Stand tall and warm up', 'march in place for 1 minute'),
+    movementStep('🤸', 'Jumping jacks', '10 slow jumping jacks'),
+    movementStep('🦵', 'Land soft', 'bend your knees, quiet feet'),
+    movementStep('🧘', 'Cool down and breathe', 'stretch and breathe slow'),
   ];
-  return (
-    <div className="w-full max-w-2xl" role="img" aria-label="Movement picture: stand tall, jumping jack, land soft with bent knees, repeat with steady rhythm.">
-      <p className="mb-3 text-center font-display text-xl font-bold text-navy-900">🏃 Do each move</p>
-      <div className="flex flex-wrap items-stretch justify-center gap-2">
-        {steps.map((s, i) => (
-          <div key={s.label} className="flex items-center gap-2">
-            <div className="w-[128px] rounded-2xl bg-white px-2 py-3 text-center ring-2 ring-teal-300">
-              <div className="text-4xl">{s.icon}</div>
-              <p className="mt-1 text-[15px] font-extrabold text-navy-900">{i + 1}. {s.label}</p>
-              <p className="text-[13px] leading-snug text-navy-600">{s.note}</p>
-            </div>
-            {i < steps.length - 1 && <span className="text-xl font-extrabold text-rose-500">➜</span>}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <MovementDemo steps={steps} />;
 }
 
 function WordTilesVisual({ words }: { words: string[] }) {
