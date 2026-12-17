@@ -55,7 +55,10 @@ import { postGrades } from '../lib/gradebook';
 import {
   TEACHER_VOICE_PROFILES,
   deviceHasMaleVoice,
+  getCurrentVoiceName,
   getEnglishVoices,
+  onCurrentVoiceChanged,
+  resolveVoice,
   isSpeechSupported,
   loadAutoRead,
   loadVoiceURI,
@@ -268,8 +271,16 @@ export default function Teacher() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => getEnglishVoices());
   const [speaking, setSpeaking] = useState<'lesson' | 'question' | 'feedback' | 'voice-test' | null>(null);
   const speechSupported = isSpeechSupported();
-  const autoLessonRef = useRef<string | null>(null);
-  const autoQuestionRef = useRef<string | null>(null);
+  // Auto-read dedupe: a lesson/question auto-reads at most ONCE per
+  // student+skill+exact-text per visit. Restarting mid-sentence when
+  // data loads reshuffle the queue was glitching the voice (Dec 16).
+  const autoLessonKeysRef = useRef<Set<string>>(new Set());
+  const autoQuestionKeysRef = useRef<Set<string>>(new Set());
+  const startedLessonSkillRef = useRef<string | null>(null);
+  const voiceURIRef = useRef<string | null>(voiceURI);
+  voiceURIRef.current = voiceURI;
+  const [nowSpeakingVoice, setNowSpeakingVoice] = useState<string | null>(() => getCurrentVoiceName());
+  useEffect(() => onCurrentVoiceChanged(setNowSpeakingVoice), []);
   const [showBoard, setShowBoard] = useState(false);
 
   // Practice session state ---------------------------------------------------
@@ -828,7 +839,10 @@ export default function Teacher() {
   function beginPractice(skill: Skill, fresh = false) {
     stopSpeaking();
     setSpeaking(null);
-    autoQuestionRef.current = null;
+    // New practice session: allow each question one auto-read again.
+    autoQuestionKeysRef.current = new Set(
+      [...autoQuestionKeysRef.current].filter((k) => !k.includes(`:${skill.id}:`)),
+    );
     // Resume the autosaved session for this skill unless explicitly fresh.
     if (!fresh && selectedStudent) {
       const save = loadAutosave<WorkbookSave>(
@@ -962,8 +976,24 @@ export default function Teacher() {
     return `${passage}${question.prompt}${choices}`;
   }
 
+  function textHash(text: string): string {
+    let h = 0;
+    for (let i = 0; i < text.length; i += 1) h = (h * 31 + text.charCodeAt(i)) | 0;
+    return `${text.length}:${h}`;
+  }
+  function lessonAutoKey(): string | null {
+    if (!activeSkill) return null;
+    const text = lessonSpeechText();
+    return text ? `${selectedStudent}:${activeSkill.id}:${textHash(text)}` : null;
+  }
+
   function speakLesson() {
     if (!activeSkill) return;
+    // Manual Listen marks this exact lesson as read, so auto-read can
+    // never restart it afterwards.
+    const key = lessonAutoKey();
+    if (key) autoLessonKeysRef.current.add(key);
+    startedLessonSkillRef.current = activeSkill.id;
     setSpeaking('lesson');
     speak(lessonSpeechText(), { voiceURI, onEnd: () => setSpeaking(null) });
   }
@@ -999,41 +1029,61 @@ export default function Teacher() {
     }
     // Turning it on counts as the tap browsers want before audio plays.
     if (tab === 'teacher' && phase === 'lesson' && activeSkill) {
-      autoLessonRef.current = `${selectedStudent}:${activeSkill.id}`;
+      { const k = lessonAutoKey(); if (k) autoLessonKeysRef.current.add(k); }
       speakLesson();
     } else if (tab === 'teacher' && phase === 'practice' && currentQuestion) {
-      autoQuestionRef.current = `${selectedStudent}:${qIndex}:${currentQuestion.prompt}`;
+      autoQuestionKeysRef.current.add(`${selectedStudent}:${activeSkill?.id ?? ''}:${qIndex}:${textHash(currentQuestion.prompt)}`);
       speakQuestion();
     }
   }
 
-  // Auto-read: lesson on load / skill change.
+  // Auto-read: lesson, once per student+skill+exact text. Debounced so
+  // the queue settling during data load (activeSkill flipping as skills
+  // and studentSkills arrive) cannot start/cancel/restart speech —
+  // that restart churn is what sounded like glitching/interference.
   useEffect(() => {
-    if (!autoRead || !speechSupported || tab !== 'teacher' || phase !== 'lesson' || !activeSkill) {
-      return;
-    }
-    const key = `${selectedStudent}:${activeSkill.id}`;
-    if (autoLessonRef.current === key) return;
-    autoLessonRef.current = key;
-    setSpeaking('lesson');
-    speak(lessonSpeechText(), { voiceURI, onEnd: () => setSpeaking(null) });
-    // lessonSpeechText reads current skill/student; key guards repeats.
+    if (!autoRead || !speechSupported || tab !== 'teacher' || phase !== 'lesson' || !activeSkill) return;
+    if (loading || studentsLoading) return; // wait for a settled queue
+    const key = lessonAutoKey();
+    if (!key || autoLessonKeysRef.current.has(key)) return;
+    const skillId = activeSkill.id;
+    const timer = window.setTimeout(() => {
+      if (autoLessonKeysRef.current.has(key)) return;
+      autoLessonKeysRef.current.add(key);
+      startedLessonSkillRef.current = skillId;
+      setSpeaking('lesson');
+      speak(lessonSpeechText(), { voiceURI: voiceURIRef.current, onEnd: () => setSpeaking(null) });
+    }, 700);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoRead, speechSupported, tab, phase, activeSkill?.id, selectedStudent]);
+  }, [autoRead, speechSupported, tab, phase, activeSkill?.id, selectedStudent, loading, studentsLoading]);
 
-  // Auto-read: each practice question when it appears.
+  // Stop lesson narration only when the skill actually changes (or on
+  // unmount, handled above) — never on unrelated state changes.
   useEffect(() => {
-    if (!autoRead || !speechSupported || tab !== 'teacher' || phase !== 'practice' || !currentQuestion) {
-      return;
+    if (startedLessonSkillRef.current && activeSkill && startedLessonSkillRef.current !== activeSkill.id) {
+      startedLessonSkillRef.current = null;
+      stopSpeaking();
+      setSpeaking(null);
     }
-    const key = `${selectedStudent}:${qIndex}:${currentQuestion.prompt}`;
-    if (autoQuestionRef.current === key) return;
-    autoQuestionRef.current = key;
-    setSpeaking('question');
-    speak(questionSpeechText(currentQuestion), {
-      voiceURI,
-      onEnd: () => setSpeaking(null),
-    });
+  }, [activeSkill?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-read: each practice question once, same anti-restart guard.
+  useEffect(() => {
+    if (!autoRead || !speechSupported || tab !== 'teacher' || phase !== 'practice' || !currentQuestion) return;
+    const key = `${selectedStudent}:${activeSkill?.id ?? ''}:${qIndex}:${textHash(currentQuestion.prompt)}`;
+    if (autoQuestionKeysRef.current.has(key)) return;
+    const question = currentQuestion;
+    const timer = window.setTimeout(() => {
+      if (autoQuestionKeysRef.current.has(key)) return;
+      autoQuestionKeysRef.current.add(key);
+      setSpeaking('question');
+      speak(questionSpeechText(question), {
+        voiceURI: voiceURIRef.current,
+        onEnd: () => setSpeaking(null),
+      });
+    }, 400);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRead, speechSupported, tab, phase, qIndex, currentQuestion?.prompt, selectedStudent]);
 
@@ -1482,6 +1532,7 @@ export default function Teacher() {
                       value={voiceURI ?? ''}
                       onChange={(e) => {
                         const uri = e.target.value || null;
+                        stopTeacherVoice();
                         setVoiceURI(uri);
                         saveVoiceURI(uri);
                       }}
@@ -1536,13 +1587,51 @@ export default function Teacher() {
                     className="btn-ghost min-h-[48px] px-5 py-2.5"
                   >
                     <IconSpeaker className="h-4 w-4" />
-                    Hear this voice
+                    ▶ Test this voice
                   </button>
+                  <p className="w-full text-sm font-medium text-navy-600" aria-live="polite">
+                    {nowSpeakingVoice
+                      ? <>🔊 Now speaking: <strong>{nowSpeakingVoice}</strong></>
+                      : <>Will speak with: <strong>{resolveVoice(voices, voiceURI).voice?.name ?? 'browser default voice'}</strong>
+                          {resolveVoice(voices, voiceURI).voice
+                            ? resolveVoice(voices, voiceURI).voice?.localService ? ' (on this device)' : ' (streamed — may glitch)'
+                            : ''}</>}
+                  </p>
+                  {voices.some((v) => v.localService) && (
+                    <details className="w-full">
+                      <summary className="cursor-pointer text-sm font-semibold text-navy-700">
+                        Voice test — try each voice on this device
+                      </summary>
+                      <p className="mt-1 text-sm text-navy-500">
+                        Tap ▶ Test on a voice to hear the same sentence in exactly that voice.
+                        If one glitches and another is clean, pick the clean one in the Voice menu above.
+                      </p>
+                      <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto pr-1">
+                        {voices.filter((v) => v.localService).map((v) => (
+                          <li key={v.voiceURI} className="flex items-center justify-between gap-3 rounded-lg bg-navy-50 px-3 py-1.5">
+                            <span className="text-sm font-medium text-navy-800">{voiceLabel(v)}</span>
+                            <button
+                              type="button"
+                              className="btn-ghost min-h-[40px] shrink-0 px-4 py-1.5 text-sm"
+                              onClick={() => {
+                                setSpeaking('voice-test');
+                                speak(
+                                  "Hello. I'm your Valorship teacher. We'll take this one step at a time, and I'll explain each idea before asking you to try it.",
+                                  { voiceURI: v.voiceURI, onEnd: () => setSpeaking(null) },
+                                );
+                              }}
+                            >
+                              ▶ Test
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {voices.length > 0 && !deviceHasMaleVoice(voices) && (
                     <p className="w-full text-sm font-medium text-navy-500">
-                      This device does not list a male voice, so the male teacher styles lower
-                      the available voice. On a device with a male voice installed, Valorship
-                      will use it automatically.
+                      This device does not list a male voice. On a device with a male voice
+                      installed, Valorship will use it automatically.
                     </p>
                   )}
                   {speaking && (
