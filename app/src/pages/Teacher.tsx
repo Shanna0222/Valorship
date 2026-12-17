@@ -70,6 +70,7 @@ import {
   voiceLabel,
 } from '../lib/speech';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
+import { parseSubjectParam, restoreAllowed } from '../lib/teacherSelection';
 import {
   doneSkillIdsToday,
   fetchDoneToday,
@@ -259,10 +260,9 @@ export default function Teacher() {
   const [studentSkills, setStudentSkills] = useState<StudentSkill[]>([]);
   const [sessions, setSessions] = useState<PracticeSession[]>([]);
   const [sessionsNote, setSessionsNote] = useState<string | null>(null);
-  const [subject, setSubject] = useState<Subject>(() => {
-    const fromUrl = searchParams.get('subject');
-    return (SUBJECTS as string[]).includes(fromUrl ?? '') ? (fromUrl as Subject) : 'Math';
-  });
+  const [subject, setSubject] = useState<Subject>(
+    () => parseSubjectParam(searchParams.get('subject')) ?? 'Math',
+  );
   const [pickedSkillId, setPickedSkillId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -322,6 +322,13 @@ export default function Teacher() {
   const [insightsLoaded, setInsightsLoaded] = useState(false);
   const [dismissedInsights, setDismissedInsights] = useState<Set<string>>(loadDismissedInsights);
   const appliedSkillParamRef = useRef<string | null>(null);
+  // Explicit selection wins over reopen-restore (Dec 17: tapping
+  // Reading bounced back to saved Math division). Set by any in-page
+  // subject/skill click; restore effects + their async callbacks
+  // check it before pinning a saved lesson/practice.
+  const userChoseInPageRef = useRef(false);
+  const appliedSubjectParamRef = useRef<string | null>(searchParams.get('subject'));
+  const appliedTabParamRef = useRef<string | null>(searchParams.get('tab'));
   const finishedRef = useRef(false);
   // Autosave guards: which student+skill the live practice session belongs
   // to (so a student switch never saves one child's answers under another),
@@ -379,6 +386,8 @@ export default function Teacher() {
       // stays in storage) and allow the restore check for the new student.
       resetToLesson();
       restoredForRef.current = null;
+      lessonRestoredForRef.current = null;
+      userChoseInPageRef.current = false;
     }
     prevStudentRef.current = selectedStudent;
     // resetToLesson is a stable-enough local reset.
@@ -498,6 +507,33 @@ export default function Teacher() {
     // resetToLesson is a stable-enough local reset; guard ref prevents loops.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, skillById]);
+
+  // Explicit ?subject= / ?tab= link clicked while already on /teacher
+  // (component stays mounted, useState initializers don't re-run):
+  // apply it and block any pending restore from overriding it.
+  useEffect(() => {
+    const subjectParam = searchParams.get('subject');
+    if (subjectParam !== appliedSubjectParamRef.current) {
+      appliedSubjectParamRef.current = subjectParam;
+      const explicit = parseSubjectParam(subjectParam);
+      if (explicit && !searchParams.get('skill')) {
+        userChoseInPageRef.current = true;
+        setTab('teacher');
+        setSubject(explicit);
+        setPickedSkillId(null);
+        setSearch('');
+        resetToLesson();
+      }
+    }
+    const tabParam = searchParams.get('tab');
+    if (tabParam !== appliedTabParamRef.current) {
+      appliedTabParamRef.current = tabParam;
+      if (tabParam === 'multiplication' || tabParam === 'friday') setTab(tabParam);
+      else if (!tabParam) setTab('teacher');
+    }
+    // resetToLesson is a stable-enough local reset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const queue = useMemo(
     () =>
@@ -630,14 +666,27 @@ export default function Teacher() {
   }, [selectedStudent, activeSkill, phase, guidedLoadedFor]);
 
   // Reopen-restore: put her back on the lesson she left, unless a
-  // workbook practice session is waiting (that restore wins) or an
-  // explicit ?skill= deep link says otherwise.
+  // workbook practice session is waiting (that restore wins) or she
+  // explicitly chose a subject/skill (?subject=, ?skill=, or a click)
+  // — explicit selection always wins (Dec 17 Reading→division bug).
   useEffect(() => {
     if (!selectedStudent || skills.length === 0) return;
     if (lessonRestoredForRef.current === selectedStudent) return;
     lessonRestoredForRef.current = selectedStudent;
+    if (userChoseInPageRef.current) return;
     if (searchParams.get('skill')) return;
-    if (listAutosaveKeys('workbook', selectedStudent).length > 0) return;
+    const explicitSubject = parseSubjectParam(searchParams.get('subject'));
+    // Defer to workbook restore only if a saved practice is actually
+    // allowed to pin (same explicit subject/skill) — a Math save must
+    // not suppress restoring her Reading lesson either.
+    const workbookWillPin = listAutosaveKeys('workbook', selectedStudent).some((key) => {
+      const save = loadAutosave<WorkbookSave>(key);
+      return !!save && restoreAllowed(
+        { explicitSubject, explicitSkillId: null, userChoseInPage: userChoseInPageRef.current },
+        save.subject, save.skillId,
+      );
+    });
+    if (workbookWillPin) return;
     const lastSkillId = loadAutosave<string>(
       autosaveKey('lesson-last', selectedStudent),
     );
@@ -648,6 +697,11 @@ export default function Teacher() {
         if (!remote) return;
         const skill = skillById.get(remote.skillId);
         if (!skill) return;
+        // Re-check at callback time: a click while this was in flight wins.
+        if (!restoreAllowed(
+          { explicitSubject, explicitSkillId: null, userChoseInPage: userChoseInPageRef.current },
+          skill.subject, skill.id,
+        )) return;
         setSubject(skill.subject);
         setPickedSkillId(skill.id);
         setLessonRestored(true);
@@ -659,6 +713,10 @@ export default function Teacher() {
     );
     const skill = skillById.get(lastSkillId);
     if (!save || !skill) return;
+    if (!restoreAllowed(
+      { explicitSubject, explicitSkillId: null, userChoseInPage: userChoseInPageRef.current },
+      skill.subject, skill.id,
+    )) return;
     setSubject(skill.subject);
     setPickedSkillId(skill.id);
     setLessonRestored(true);
@@ -737,7 +795,7 @@ export default function Teacher() {
     pruneExpiredAutosaves();
     const lastSkillId = loadAutosave<string>(autosaveKey('workbook-last', selectedStudent));
     const skillParam = searchParams.get('skill');
-    if (skillParam && lastSkillId && skillParam !== lastSkillId) return;
+    const explicitSubject = parseSubjectParam(searchParams.get('subject'));
     // Pointer first, then scan every workbook save for this student
     // (newest first) — a failed pointer write must not orphan answers.
     const candidateKeys = [
@@ -748,7 +806,13 @@ export default function Teacher() {
       const save = loadAutosave<WorkbookSave>(key);
       if (!save || !Array.isArray(save.questions) || save.questions.length === 0) continue;
       if (!skillById.has(save.skillId)) continue;
-      if (skillParam && skillParam !== save.skillId) continue;
+      // Explicit ?subject=/?skill=/click wins: a saved Math practice
+      // must never pin itself over a Reading lesson she just chose.
+      // Same-subject saves still resume.
+      if (!restoreAllowed(
+        { explicitSubject, explicitSkillId: skillParam, userChoseInPage: userChoseInPageRef.current },
+        save.subject, save.skillId,
+      )) continue;
       if (searchParams.get('practice') === '1') {
         applyWorkbookSave(save);
       } else {
@@ -929,6 +993,7 @@ export default function Teacher() {
   }
 
   function handleSubjectChange(next: Subject) {
+    userChoseInPageRef.current = true;
     setSubject(next);
     setPickedSkillId(null);
     setSearch('');
@@ -936,6 +1001,9 @@ export default function Teacher() {
   }
 
   function pickSkill(skillId: string) {
+    userChoseInPageRef.current = true;
+    const skill = skillById.get(skillId);
+    if (skill) setSubject(skill.subject);
     setPickedSkillId(skillId);
     setSearch('');
     resetToLesson();
@@ -949,6 +1017,7 @@ export default function Teacher() {
   }
 
   function beginPractice(skill: Skill, fresh = false) {
+    userChoseInPageRef.current = true;
     stopSpeaking();
     setSpeaking(null);
     // New practice session: allow each question one auto-read again.
@@ -1004,6 +1073,7 @@ export default function Teacher() {
 
   /** P5 actions: jump straight to a flagged skill's review lesson or quiz. */
   function reviewSkill(skill: Skill) {
+    userChoseInPageRef.current = true;
     setTab('teacher');
     setSubject(skill.subject);
     setPickedSkillId(skill.id);
@@ -1013,6 +1083,7 @@ export default function Teacher() {
   }
 
   function quizSkill(skill: Skill) {
+    userChoseInPageRef.current = true;
     setTab('teacher');
     setSubject(skill.subject);
     setPickedSkillId(skill.id);
@@ -2815,9 +2886,8 @@ export default function Teacher() {
                           const nextSubject = subjectsForGrade(gradeNum).find(
                             (s) => s !== subject && !doneToday.has(s),
                           );
-                          setPickedSkillId(null);
-                          if (nextSubject) setSubject(nextSubject);
-                          resetToLesson();
+                          if (nextSubject) handleSubjectChange(nextSubject);
+                          else { userChoseInPageRef.current = true; setPickedSkillId(null); resetToLesson(); }
                         }}
                         className="btn-ghost px-6 py-3.5 text-base"
                       >
