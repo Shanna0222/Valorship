@@ -33,7 +33,7 @@ export type LessonVisualSpec =
   | { kind: 'keyboard'; caption: string }
   | { kind: 'musicStaff'; caption: string }
   | { kind: 'sceneLabels'; caption: string }
-  | { kind: 'movement'; caption: string }
+  | { kind: 'movement'; caption: string; steps?: { icon: string; label: string; note: string }[] }
   | { kind: 'wordTiles'; words: string[]; caption: string };
 
 export interface LessonVocab {
@@ -2378,10 +2378,68 @@ const COURSE_HOOKS: Record<string, string> = {
   'Drama & Theater': 'The stage is yours. Today you build the craft behind the performance.',
   Music: 'Music is patterns you can hear. Let’s make some.',
   Spanish: '¡Vamos! Every Spanish word you learn opens a door to millions of people.',
-  'Physical Education': 'Strong body, strong mind — and a parent nearby for safety. Let’s move!',
+  'Physical Education': 'Time to exercise! Get up, move your body, and have fun — with a parent nearby.',
   'Typing & Keyboarding': 'Fingers on home row — today your keyboard speed and accuracy level up.',
   'Personal Finance': 'Money skills are life skills. Today you learn to make money work for you.',
 };
+
+
+/** Young PE (K-5): exercise first, simple words. Lesson = DO IT steps. */
+const PE_ICONS = ['🏃', '🤸', '🦵', '🧘', '⚽', '💃', '🙆', '🚶'];
+function peYoungLesson(c: Ctx, course: CourseSkill): LessonDraft {
+  const facts = course.facts;
+  return contentLesson({
+    hook: `${c.name}, time to ${course.grade <= 5 ? 'exercise' : 'work out'}! Today is ${lowerFirst(course.name)}. Stand up, find a clear space, and get ready to move.${course.grade <= 5 ? ' A parent should be nearby.' : ''}`,
+    strategyName: 'Warm up, move, cool down',
+    intro: [
+      `Here is what we are doing today: ${course.objective}`,
+      course.grade <= 5 ? '⏱️ Set a timer for 10 minutes. Move a little, rest a little. Drink some water.' : '⏱️ This is a real workout: do each move for the sets/reps shown, rest between sets, and log what you did. Form first, always.',
+      'Be safe: clear the floor first, wear shoes that fit or bare feet on carpet, and stop and tell a grown-up if anything hurts.',
+      course.grade <= 5 ? 'Look at the picture cards, then do each move. Practice will ask you to check off what you did — no big words, just moving!' : 'Look at the move cards, then do the workout. Practice is your workout log — check off each move and answer simple form questions.',
+    ],
+    facts,
+    workedExamples: [
+      {
+        title: '🏃 Let’s do it together',
+        problem: `How do we start ${lowerFirst(course.name)}?`,
+        steps: [
+          `First, warm up: march in place and swing your arms for 1 minute.`,
+          `Then do this: ${facts[0].term} — ${facts[0].definition}. Try it now: ${facts[0].example}.`,
+          `Next: ${facts[1].term} — ${facts[1].definition}. Try it: ${facts[1].example}.`,
+          'Rest, breathe slow, and sip some water.',
+        ],
+        answer: 'Warm up first, then move, then rest',
+      },
+      {
+        title: '✅ Finish strong',
+        problem: 'How do we finish exercise time?',
+        steps: [
+          `${facts[2].term}: ${facts[2].definition}. Do it: ${facts[2].example}.`,
+          `${facts[3].term}: ${facts[3].definition}. Do it: ${facts[3].example}.`,
+          'Cool down last: walk slow, stretch, and breathe slow. Then check off what you did in practice!',
+        ],
+        answer: 'Cool down, stretch, breathe slow',
+      },
+    ],
+    visualTitle: course.name,
+    visual: {
+      kind: 'movement',
+      caption: '👀 Look at the picture cards and do each move, one at a time. Warm up first, cool down last, parent nearby.',
+      steps: facts.map((f, i) => ({ icon: PE_ICONS[i % PE_ICONS.length], label: f.term, note: f.example })),
+    },
+    guided: [
+      { prompt: `Stand up and try it: ${facts[0].term}. ${facts[0].definition}. Did you do it?`, hint: `Try this: ${facts[0].example}.`, answer: 'Yes — I did it!', explanation: `Great moving! ${facts[0].term}: ${facts[0].definition}.` },
+      { prompt: 'What do we do first, before we exercise hard?', hint: 'Easy moves first, so your body is ready.', answer: 'Warm up', explanation: 'Warm up first with easy moves, cool down last with slow moves and stretches.' },
+    ],
+    mistakes: [
+      { mistake: 'Starting with the hardest move right away.', fix: 'Warm up first with easy moves, like marching.' },
+      { mistake: 'Going fast and sloppy.', fix: 'Slow and steady is better. Land soft, like a cat.' },
+      { mistake: 'Keeping going when something hurts.', fix: 'Stop and tell a grown-up. Rest and drink water.' },
+    ],
+    parentTip: course.grade <= 5 ? 'Exercise together: clear a space, set a 10-minute timer, do each move card with your child, water nearby. Check off moves in practice together — praise effort, not perfection.' : 'Supervise form and load: clear space, water nearby, stop for sharp pain. Log sets/reps in practice; praise consistency and form over max effort.',
+    sayItBack: 'Warm up first, move my body, cool down last!',
+  });
+}
 
 function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
   const facts = course.facts;
@@ -2549,7 +2607,7 @@ export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
   let draft: LessonDraft;
   const course = courseSkillByCode(skill.skill_code);
   if (course) {
-    draft = courseLesson(c, course);
+    draft = course.subject === 'Physical Education' ? peYoungLesson(c, course) : courseLesson(c, course);
   } else switch (skill.subject) {
     case 'Math':
       draft = mathLesson(c);

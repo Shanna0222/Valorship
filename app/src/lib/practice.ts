@@ -1320,6 +1320,63 @@ function mapPictureQuestions(): PracticeQuestion[] {
   ];
 }
 
+/* PE = actual exercise/workout at every grade (Shanna, Dec 16).
+   Practice is a did-it log + simple form/safety questions from the taught
+   move cards — never vocabulary-first. */
+function peWorkoutSet(skill: Skill, count: number): PracticeQuestion[] {
+  const course = courseSkillByCode(skill.skill_code);
+  const facts = getTaughtFacts(skill).filter((f) => f.term && f.definition);
+  const visual: LessonVisualSpec = {
+    kind: 'movement',
+    caption: '👀 Your move cards — do each move, then check it off.',
+    steps: facts.map((f, i) => ({ icon: ['🏃', '🤸', '🦵', '🧘'][i % 4], label: f.term, note: f.example })),
+  };
+  const qs: PracticeQuestion[] = [];
+  // Did-it log: one check-off per taught move.
+  for (const f of facts) {
+    qs.push({
+      ...choiceQ(
+        `✅ Workout log — do it now: ${f.term}. ${f.definition}. (${f.example}) Did you do it?`,
+        '✅ I did it!',
+        ['Not yet'],
+        `Try it: ${f.example}. Slow and steady, land soft, breathe.`,
+        `Logged! ${f.term}: ${f.definition}.`,
+      ),
+      visual,
+    });
+  }
+  // Simple form questions, only from taught move cards.
+  for (const f of facts.slice(0, 3)) {
+    qs.push(choiceQ(
+      `Which is the right way to do ${f.term}?`,
+      f.definition,
+      facts.filter((x) => x.term !== f.term).map((x) => x.definition).slice(0, 3),
+      `Picture the move card: ${f.example}.`,
+      `Right: ${f.term} — ${f.definition}.`,
+    ));
+  }
+  for (const f of facts.slice(0, 2)) {
+    if (!f.nonExample) continue;
+    qs.push(choiceQ(
+      `When you do ${f.term}, which one should you NOT do?`,
+      f.nonExample,
+      [f.example, ...facts.filter((x) => x.term !== f.term).map((x) => x.example).slice(0, 2)],
+      'Pick the unsafe or sloppy one.',
+      `Do not do that: ${f.nonExample}. Instead: ${f.definition}.`,
+    ));
+  }
+  qs.push(choiceQ(
+    'What do you do first, before exercising hard?',
+    'Warm up with easy moves',
+    ['Start with the hardest move', 'Hold your breath', 'Skip water'],
+    'Easy moves first, so your body is ready.',
+    'Warm up first, cool down last, drink water, stop if it hurts.',
+  ));
+  void course;
+  void count;
+  return qs; // 4 did-it + 3 form + 2 not-do + 1 warm-up = 10
+}
+
 export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[] {
   const grade = gradeNumber(skill.grade_band);
   const questions: PracticeQuestion[] = [];
@@ -1328,7 +1385,9 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
   let guard = 0;
 
   // Spelling and typing have their own drill-style sets.
-  if (skill.subject === 'Spelling') {
+  if (skill.subject === 'Physical Education') {
+    questions.push(...peWorkoutSet(skill, count));
+  } else if (skill.subject === 'Spelling') {
     questions.push(...spellingSet(skill, count));
   } else if (skill.subject === 'Typing & Keyboarding') {
     questions.push(...typingSet(skill, count));
