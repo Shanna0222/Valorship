@@ -45,15 +45,11 @@ export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Always-visible "Ask the Teacher" safety net. This lives in Layout —
-  // not in the Teacher/StudentHome pages or their tabs — so it renders on
-  // every /teacher and /student screen regardless of page loading state,
-  // tab state, or early returns inside those pages. Context-rich inline
-  // Ask buttons still exist on lessons/questions; this floating one uses
-  // a generic context (askTeacher fallbacks handle no skill/question).
-  // Friday Test tab keeps test guardrails (wording/definitions only).
-  const showAskTeacher =
-    location.pathname === '/teacher' || location.pathname === '/student';
+  // Floating "Ask the Teacher" safety net — /student only. On /teacher the
+  // sticky tool bar (and each tab: lesson, practice, multiplication,
+  // Friday) already carries a context-rich Ask button, so a second
+  // floating pill there only duplicated it and crowded the bar.
+  const showAskTeacher = location.pathname === '/student';
   const askMode =
     new URLSearchParams(location.search).get('tab') === 'friday'
       ? ('friday-test' as const)
