@@ -626,10 +626,12 @@ export default function Teacher() {
     setPhase('practice');
   }
 
-  // Restore after refresh / student switch: once the catalog is loaded,
-  // reopen the student's last in-progress workbook session where she left
-  // off. An explicit ?skill= deep link to a different skill wins (the save
-  // still waits behind that skill's Start/Resume button).
+  // Restore after refresh / student switch: opening /teacher defaults to
+  // the LESSON (Dec 17 — Shanna: "where did her actual lessons go" when a
+  // saved practice hijacked the page). A saved workbook session pins its
+  // skill's lesson on screen with a Resume button showing the question;
+  // only an explicit ?practice=1 deep link reopens straight into practice.
+  // Autosave is untouched either way.
   useEffect(() => {
     if (!selectedStudent || skills.length === 0) return;
     if (restoredForRef.current === selectedStudent) return;
@@ -649,7 +651,15 @@ export default function Teacher() {
       if (!save || !Array.isArray(save.questions) || save.questions.length === 0) continue;
       if (!skillById.has(save.skillId)) continue;
       if (skillParam && skillParam !== save.skillId) continue;
-      applyWorkbookSave(save);
+      if (searchParams.get('practice') === '1') {
+        applyWorkbookSave(save);
+      } else {
+        // Lesson first: show this skill's lesson; Resume waits in the
+        // sticky bar + Practice tab with the saved question number.
+        setSubject(save.subject);
+        setPickedSkillId(save.skillId);
+        setPhase('lesson');
+      }
       return;
     }
     // applyWorkbookSave is a local helper; restoredForRef guards re-runs.
@@ -1361,7 +1371,7 @@ export default function Teacher() {
   // A saved in-progress set for the skill on screen (lesson phase) turns
   // Start into Resume so answers are never silently thrown away.
   const savedPractice =
-    phase === 'lesson' && selectedStudent && activeSkill
+    selectedStudent && activeSkill
       ? loadAutosave<WorkbookSave>(autosaveKey('workbook', selectedStudent, activeSkill.id))
       : null;
   const hasSavedPractice = !!(
@@ -1863,6 +1873,41 @@ export default function Teacher() {
           <div className="mx-auto mt-5 w-full max-w-3xl">
             {/* Main column: lesson / practice / results --------------------- */}
             <div className="min-w-0">
+              {activeSkill && (
+                <div className="mb-4 grid grid-cols-2 gap-2" role="tablist" aria-label="Lesson or practice">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={phase === 'lesson'}
+                    onClick={() => { if (phase !== 'lesson') resetToLesson(); }}
+                    className={`min-h-[56px] rounded-3xl px-5 py-3 text-lg font-bold transition ${
+                      phase === 'lesson'
+                        ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
+                        : 'border-2 border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+                    }`}
+                  >
+                    📖 Lesson — learn first
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={phase === 'practice'}
+                    onClick={() => { if (phase !== 'practice') startPractice(); }}
+                    className={`min-h-[56px] rounded-3xl px-5 py-3 text-lg font-bold transition ${
+                      phase === 'practice'
+                        ? 'bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-navy-950 shadow-gold'
+                        : 'border-2 border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
+                    }`}
+                  >
+                    ✏️ Practice — questions
+                    {phase === 'practice'
+                      ? ` — question ${qIndex + 1} of ${questions.length}`
+                      : hasSavedPractice
+                        ? ` — resume question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
+                        : ''}
+                  </button>
+                </div>
+              )}
               {phase === 'lesson' && activeSkill && (
                 <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 overflow-hidden pb-28 sm:pb-24" style={{ animationDelay: '140ms' }}>
                   <div className="navy-panel px-6 py-6 text-white sm:px-8">
@@ -1872,7 +1917,7 @@ export default function Teacher() {
                       </span>
                       <div className="min-w-0">
                         <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-gold-200">
-                          AI Teacher lesson · {activeSkill.subject}
+                          📖 Lesson — learn first · {activeSkill.subject}
                           {activeSkill.grade_band ? ` · ${activeSkill.grade_band}` : ''}
                         </p>
                         <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
@@ -2193,8 +2238,8 @@ export default function Teacher() {
                       <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base sm:px-5 sm:text-[15px]">
                         <IconBook className="h-5 w-5" />
                         {hasSavedPractice
-                          ? `Resume workbook practice — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
-                          : 'Start workbook practice'}
+                          ? `Resume practice — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
+                          : 'Start practice — questions'}
                       </button>
                     </div>
                     <details className="mt-3">
@@ -2242,9 +2287,12 @@ export default function Teacher() {
 
               {phase === 'practice' && activeSkill && currentQuestion && (
                 <section id="teacher-practice" className="card animate-fade-up scroll-mt-6 px-6 pb-32 pt-6 sm:px-8 sm:pb-28" aria-live="polite">
+                  <button type="button" onClick={resetToLesson} className="btn-navy mb-5 min-h-[56px] px-7 py-3.5 text-lg">
+                    ← Back to lesson
+                  </button>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="page-eyebrow">
-                      {studentName}'s workbook · {activeSkill.name}
+                      ✏️ Practice — questions · {studentName}'s workbook · {activeSkill.name}
                     </p>
                     <span className="flex flex-wrap items-center gap-2">
                       <SavedIndicator restored={restoredSession} status={saveStatus} />
@@ -2390,6 +2438,9 @@ export default function Teacher() {
 
                   {/* Sticky tool bar: answer tools only. */}
                   <div className="sticky bottom-3 z-30 mt-7 flex flex-wrap items-center gap-2.5 rounded-3xl border border-gold-200 bg-white/95 p-3 shadow-soft backdrop-blur lg:flex-nowrap lg:gap-2 lg:p-2.5 [&>*]:shrink-0">
+                    <button type="button" onClick={resetToLesson} className="btn-navy min-h-[56px] px-6 py-3.5 text-base">
+                      ← Back to lesson
+                    </button>
                     {questionCompleted ? (
                       <button
                         ref={nextButtonRef}
@@ -2458,9 +2509,6 @@ export default function Teacher() {
                   <details className="mt-3">
                     <summary className="cursor-pointer text-sm font-semibold text-navy-600">More practice options</summary>
                     <div className="mt-2.5 flex flex-wrap gap-2.5">
-                    <button type="button" onClick={resetToLesson} className="btn-ghost px-6 py-3.5 text-base">
-                      Back to lesson (answers stay saved)
-                    </button>
                     <button
                       type="button"
                       onClick={() => {
