@@ -70,6 +70,17 @@ import {
   voiceLabel,
 } from '../lib/speech';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
+import {
+  doneSkillIdsToday,
+  fetchDoneToday,
+  fetchPassedSkillIds,
+  type DoneTodayMap,
+} from '../lib/todayDone';
+import {
+  fetchLatestLessonProgress,
+  fetchLessonProgress,
+  saveLessonProgress,
+} from '../lib/lessonProgress';
 import { generateLesson, getTaughtFacts } from '../lib/lessons';
 import { createRecommendation } from '../lib/recommendations';
 import {
@@ -325,6 +336,21 @@ export default function Teacher() {
   const [restoredSession, setRestoredSession] = useState(false);
   // Truthful save state: 'Saved ✓' shows only after a verified write.
   const [saveStatus, setSaveStatus] = useState<AutosaveStatus>('saved');
+  // Subjects finished today stay done today (Dec 17): queue excludes
+  // today's completed skills, subject chips show ✓, banner explains.
+  const [doneToday, setDoneToday] = useState<DoneTodayMap>(new Map());
+  // Skills whose latest practice score passed (>=80%): queue advances to
+  // the next skill instead of reassigning the passed lesson. Passing is
+  // not mastery — parent approval still decides that.
+  const [passedSkillIds, setPassedSkillIds] = useState<Set<string>>(new Set());
+  const reloadDoneToday = useCallback(() => {
+    if (!selectedStudent) return;
+    fetchDoneToday(selectedStudent).then(setDoneToday);
+    fetchPassedSkillIds(selectedStudent).then(setPassedSkillIds);
+  }, [selectedStudent]);
+  useEffect(() => {
+    reloadDoneToday();
+  }, [reloadDoneToday]);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const answerInputRef = useRef<HTMLInputElement>(null);
 
@@ -474,9 +500,18 @@ export default function Teacher() {
   }, [searchParams, skillById]);
 
   const queue = useMemo(
-    () => recommendQueue(skills, studentSkills, subject, gradeBand, 5),
-    [skills, studentSkills, subject, gradeBand],
+    () =>
+      recommendQueue(
+        skills,
+        studentSkills,
+        subject,
+        gradeBand,
+        5,
+        new Set([...doneSkillIdsToday(doneToday), ...passedSkillIds]),
+      ),
+    [skills, studentSkills, subject, gradeBand, doneToday, passedSkillIds],
   );
+  const subjectDoneToday = doneToday.get(subject);
 
   const activeSkill: Skill | null = useMemo(() => {
     if (pickedSkillId) return skillById.get(pickedSkillId) ?? queue[0]?.skill ?? null;
@@ -506,11 +541,31 @@ export default function Teacher() {
     );
     setGuidedState(save?.guidedState ?? legacy ?? {});
     setLessonStatus(save?.status ?? 'in-progress');
+    // Cross-device merge: if Supabase has a newer copy of this lesson's
+    // progress (finished on another device), it wins over the device copy.
+    let cancelled = false;
+    fetchLessonProgress(selectedStudent, activeSkill.id).then((remote) => {
+      if (cancelled || !remote) return;
+      if (save && remote.updatedAt <= save.updatedAt) return;
+      setGuidedState(remote.guidedState);
+      setLessonStatus(remote.status);
+      saveAutosave(key, {
+        skillId: activeSkill.id,
+        subject: activeSkill.subject,
+        guidedState: remote.guidedState,
+        status: remote.status,
+        scrollY: remote.scrollY,
+        updatedAt: remote.updatedAt,
+      } satisfies LessonSave);
+    });
     // Restore scroll once per skill per mount, only in lesson phase.
     if (save && save.scrollY > 200 && scrollRestoredRef.current !== key) {
       scrollRestoredRef.current = key;
       window.setTimeout(() => window.scrollTo({ top: save.scrollY }), 350);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [selectedStudent, activeSkill?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist lesson progress on every guided change / status change, and
@@ -533,7 +588,24 @@ export default function Teacher() {
     if (Object.keys(guidedState).length > 0) {
       saveAutosave(autosaveKey('guided', selectedStudent, activeSkill.id), guidedState);
     }
-  }, [guidedState, lessonStatus, guidedLoadedFor, selectedStudent, activeSkill, phase]);
+    // Mirror to Supabase (debounced) so lesson progress + "done today"
+    // follow her across devices; no-op until schema-lesson-progress.sql.
+    if (user) {
+      const timer = window.setTimeout(() => {
+        saveLessonProgress({
+          parentId: user.id,
+          studentId: selectedStudent,
+          skillId: activeSkill.id,
+          subject: activeSkill.subject,
+          guidedState,
+          status: lessonStatus,
+          scrollY: save.scrollY,
+          updatedAt: save.updatedAt,
+        });
+      }, 800);
+      return () => window.clearTimeout(timer);
+    }
+  }, [guidedState, lessonStatus, guidedLoadedFor, selectedStudent, activeSkill, phase, user]);
 
   // Save scroll position (throttled) while reading the lesson.
   useEffect(() => {
@@ -569,7 +641,19 @@ export default function Teacher() {
     const lastSkillId = loadAutosave<string>(
       autosaveKey('lesson-last', selectedStudent),
     );
-    if (!lastSkillId) return;
+    if (!lastSkillId) {
+      // No device pointer (new device/browser): restore the most recent
+      // lesson from Supabase instead of defaulting to Math queue[0].
+      fetchLatestLessonProgress(selectedStudent).then((remote) => {
+        if (!remote) return;
+        const skill = skillById.get(remote.skillId);
+        if (!skill) return;
+        setSubject(skill.subject);
+        setPickedSkillId(skill.id);
+        setLessonRestored(true);
+      });
+      return;
+    }
     const save = loadAutosave<LessonSave>(
       autosaveKey('lesson', selectedStudent, lastSkillId),
     );
@@ -598,6 +682,20 @@ export default function Teacher() {
         updatedAt: new Date().toISOString(),
       } satisfies LessonSave);
       saveAutosave(autosaveKey('lesson-last', selectedStudent), activeSkill.id);
+      if (user) {
+        saveLessonProgress({
+          parentId: user.id,
+          studentId: selectedStudent,
+          skillId: activeSkill.id,
+          subject: activeSkill.subject,
+          guidedState,
+          status: 'done',
+          scrollY: existing?.scrollY ?? 0,
+          updatedAt: new Date().toISOString(),
+        }).then(reloadDoneToday);
+      } else {
+        reloadDoneToday();
+      }
     }
   }
 
@@ -1276,6 +1374,9 @@ export default function Teacher() {
         reloadStudents();
       }
     }
+    // Subject is done for today now — refresh chips/queue/banner so it
+    // does not come back as "to complete" (Dec 17).
+    reloadDoneToday();
   }
 
   function nextQuestion() {
@@ -1410,6 +1511,16 @@ export default function Teacher() {
 
       {error && <div className="alert-error mt-6">{error}</div>}
       <BreakBanner studentId={student?.id ?? null} studentName={student?.first_name} showUpcoming />
+      {tab === 'teacher' && subjectDoneToday && phase === 'lesson' && (
+        <div
+          className="mt-4 rounded-3xl border-2 border-emerald-200 bg-emerald-50 px-5 py-4 text-[15px] font-semibold text-emerald-900"
+          role="status"
+        >
+          ✅ {subject} is done for today ({subjectDoneToday.evidence.toLowerCase()}).
+          It will be back on {studentName}&apos;s list tomorrow — anything below is
+          optional review.
+        </div>
+      )}
       {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
 
       {studentsLoading || loading ? (
@@ -1518,6 +1629,9 @@ export default function Teacher() {
                     >
                       <span className={`h-2 w-2 rounded-full ${SUBJECT_DOTS[s]}`} />
                       {s}
+                      {doneToday.has(s) && (
+                        <span aria-label="done today" title="Done today">✅</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -2691,12 +2805,23 @@ export default function Teacher() {
                       <button
                         type="button"
                         onClick={() => {
+                          // Subject done today: move to the next subject
+                          // still on today's list, not another lesson in
+                          // the finished subject.
+                          const gradeNum =
+                            gradeBand === 'Kindergarten'
+                              ? 0
+                              : Number(gradeBand.replace('Grade ', ''));
+                          const nextSubject = subjectsForGrade(gradeNum).find(
+                            (s) => s !== subject && !doneToday.has(s),
+                          );
                           setPickedSkillId(null);
+                          if (nextSubject) setSubject(nextSubject);
                           resetToLesson();
                         }}
                         className="btn-ghost px-6 py-3.5 text-base"
                       >
-                        Next recommended lesson
+                        ✅ {subject} done today — next subject
                         <IconArrowRight className="h-5 w-5" />
                       </button>
                     </div>
@@ -2785,6 +2910,9 @@ export default function Teacher() {
                     <h3 className="section-title text-lg">Up next for {studentName}</h3>
                     <p className="text-[13px] text-navy-500">
                       {subject} · {gradeBand} path
+                      {subjectDoneToday
+                        ? ' · ✅ done today — these are for tomorrow / optional review'
+                        : ''}
                     </p>
                   </div>
                 </div>

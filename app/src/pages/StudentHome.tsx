@@ -20,6 +20,15 @@ import {
   ValorCoin,
 } from '../components/ui';
 import { normalizeGrade, recommendQueue } from '../lib/teacher';
+import {
+  doneSkillIdsToday,
+  doneTodayFromDeviceLessons,
+  doneTodayFromRecords,
+  fetchDoneToday,
+  mergeDoneToday,
+  passedSkillIdsFromSessions,
+  type DoneTodayMap,
+} from '../lib/todayDone';
 import { learningStreak } from '../lib/mastery';
 import StudentMasteryCards from '../components/StudentMasteryCards';
 import { SUBJECTS, SUBJECT_META, subjectsForGrade, type AttendanceRecord, type GradebookEntry, type PracticeSession, type Skill, type StudentSkill, type Subject } from '../lib/types';
@@ -74,21 +83,67 @@ export default function StudentHome() {
     };
   }, [user, student?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Subjects finished TODAY (practice session / grade posted / lesson
+  // finished) stay marked done for the rest of the day and reset
+  // tomorrow. Without this, finishing never changed the mastery level,
+  // so the same subject came straight back as "to complete" (Dec 17).
+  const [remoteDoneToday, setRemoteDoneToday] = useState<DoneTodayMap>(new Map());
+  useEffect(() => {
+    if (!student) return;
+    let cancelled = false;
+    fetchDoneToday(student.id).then((map) => {
+      if (!cancelled) setRemoteDoneToday(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [student?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const doneToday = useMemo(
+    () =>
+      student
+        ? mergeDoneToday(
+            doneTodayFromRecords(sessions, grades),
+            doneTodayFromDeviceLessons(student.id),
+            remoteDoneToday,
+          )
+        : new Map(),
+    [student, sessions, grades, remoteDoneToday],
+  );
+
   const todaysLessons = useMemo(() => {
     if (!student || skills.length === 0) return [];
     const gradeBand = normalizeGrade(student.grade_level);
     const gradeNum = gradeBand === 'Kindergarten' ? 0 : Number(gradeBand.replace('Grade ', ''));
-    return subjectsForGrade(gradeNum).map((subject) => ({
-      subject,
-      next: recommendQueue(skills, studentSkills, subject, gradeBand, 1)[0],
-    })).filter((entry) => entry.next);
-  }, [student, skills, studentSkills]);
+    // Exclude done-today AND already-passed skills: next lesson in a
+    // subject is the next skill, never a repeat of a passed lesson.
+    const doneIds = new Set([
+      ...doneSkillIdsToday(doneToday),
+      ...passedSkillIdsFromSessions(sessions),
+    ]);
+    return subjectsForGrade(gradeNum).map((subject) => {
+      const done = doneToday.get(subject);
+      const completedSkill = done
+        ? skills.find((s) => done.skillIds.has(s.id))
+        : undefined;
+      return {
+        subject,
+        done,
+        completedSkill,
+        // Next skill excludes anything completed today, so a finished
+        // subject never points back at the skill she just did.
+        next: recommendQueue(skills, studentSkills, subject, gradeBand, 1, doneIds)[0],
+      };
+    }).filter((entry) => entry.next || entry.done);
+  }, [student, skills, studentSkills, doneToday, sessions]);
+
+  const remainingToday = todaysLessons.filter((entry) => !entry.done);
 
   const isFriday = new Date().getDay() === 5;
   const streak = useMemo(() => learningStreak(attendance, sessions), [attendance, sessions]);
   // Ask-the-Teacher context for this page: the first of today's lessons
   // (floating button + banner under Today's lessons).
-  const askSkill = todaysLessons[0]?.next.skill ?? null;
+  const askSkill = remainingToday[0]?.next?.skill ?? todaysLessons[0]?.next?.skill ?? null;
   const askContext = student
     ? {
         parentId: user?.id ?? '',
@@ -179,6 +234,11 @@ export default function StudentHome() {
         </h2>
         <p className="mt-1 text-sm text-navy-500">
           Your teacher teaches first, then you practice what you learned.
+          {todaysLessons.length > 0 && remainingToday.length === 0
+            ? ' 🎉 All done for today — great work!'
+            : remainingToday.length < todaysLessons.length
+              ? ` ${remainingToday.length} left today.`
+              : ''}
         </p>
         {askContext && (
           <div className="mt-4 flex flex-wrap items-center gap-4 rounded-3xl border-2 border-dashed border-gold-300 bg-gold-50/70 px-5 py-4">
@@ -190,30 +250,60 @@ export default function StudentHome() {
           </div>
         )}
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          {todaysLessons.map(({ subject, next }) => (
-            <Link
-              key={subject}
-              to={`/teacher?subject=${encodeURIComponent(subject)}`}
-              className="card card-hover group block p-6"
-            >
-              <div className="flex items-start gap-4">
-                <span className="text-4xl" aria-hidden="true">{SUBJECT_EMOJI[subject]}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-gold-700">
-                    {subject}
-                  </p>
-                  <p className="mt-1 font-display text-xl font-semibold leading-snug text-navy-900">
-                    {next.skill.name}
-                  </p>
-                  <p className="mt-1 text-sm text-navy-500">{next.reason}</p>
+          {todaysLessons.map(({ subject, next, done, completedSkill }) =>
+            done ? (
+              <div
+                key={subject}
+                className="card block border-2 border-emerald-200 bg-emerald-50/60 p-6"
+                aria-label={`${subject} done today`}
+              >
+                <div className="flex items-start gap-4">
+                  <span className="text-4xl" aria-hidden="true">✅</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700">
+                      {subject} · Done today
+                    </p>
+                    <p className="mt-1 font-display text-xl font-semibold leading-snug text-navy-900">
+                      {completedSkill ? completedSkill.name : `${subject} finished`}
+                    </p>
+                    <p className="mt-1 text-sm text-navy-500">
+                      {done.evidence}. This subject is finished for today
+                      {next ? ` — next time: ${next.skill.name}.` : '.'}
+                    </p>
+                  </div>
                 </div>
+                <Link
+                  to={`/teacher?subject=${encodeURIComponent(subject)}`}
+                  className="btn-ghost mt-5 w-full justify-center py-3 text-base"
+                >
+                  <IconBook className="h-5 w-5" /> Review again (optional)
+                </Link>
               </div>
-              <span className="btn-primary mt-5 w-full justify-center py-3 text-base">
-                <IconBook className="h-5 w-5" /> Start lesson
-                <IconArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </Link>
-          ))}
+            ) : (
+              <Link
+                key={subject}
+                to={`/teacher?subject=${encodeURIComponent(subject)}`}
+                className="card card-hover group block p-6"
+              >
+                <div className="flex items-start gap-4">
+                  <span className="text-4xl" aria-hidden="true">{SUBJECT_EMOJI[subject]}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-gold-700">
+                      {subject}
+                    </p>
+                    <p className="mt-1 font-display text-xl font-semibold leading-snug text-navy-900">
+                      {next!.skill.name}
+                    </p>
+                    <p className="mt-1 text-sm text-navy-500">{next!.reason}</p>
+                  </div>
+                </div>
+                <span className="btn-primary mt-5 w-full justify-center py-3 text-base">
+                  <IconBook className="h-5 w-5" /> Start lesson
+                  <IconArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                </span>
+              </Link>
+            ),
+          )}
         </div>
       </section>
 
