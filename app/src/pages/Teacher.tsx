@@ -91,6 +91,7 @@ import { createRecommendation } from '../lib/recommendations';
 import {
   checkAnswer,
   generatePracticeSet,
+  practiceCountForSkill,
   type PracticeQuestion,
 } from '../lib/practice';
 import {
@@ -113,9 +114,9 @@ import {
    automatically; mastery still requires the parent's explicit approval.
 --------------------------------------------------------------------------- */
 
-const PRACTICE_COUNT = 10;
+/* Question count scales by grade (K–2: 8, 3–5: 10, 6–8: 15, 9–12: 20);
+   coin cap scales with it (+2 per first-try correct). */
 const COINS_PER_FIRST_TRY = 2;
-const COIN_SESSION_CAP = 20;
 
 type Phase = 'lesson' | 'practice' | 'results';
 /* Anti-cheat (Dec 18): a wrong answer is marked wrong and retried with a
@@ -1097,7 +1098,7 @@ export default function Teacher() {
     setPickedSkillId(skill.id);
     setSubject(skill.subject);
     setRestoredSession(false);
-    setQuestions(generatePracticeSet(skill, PRACTICE_COUNT));
+    setQuestions(generatePracticeSet(skill));
     setQIndex(0);
     setInput('');
     setSelectedChoice(null);
@@ -1412,7 +1413,7 @@ export default function Teacher() {
     setSessionOwner(null);
     setRestoredSession(false);
 
-    const total = questions.length || PRACTICE_COUNT;
+    const total = questions.length || practiceCountForSkill(activeSkill);
     const scorePct = Math.round((finalCorrect / total) * 1000) / 10;
 
     // Teacher posts the grade straight to the gradebook — no confirm step.
@@ -1503,7 +1504,7 @@ export default function Teacher() {
     reloadInsights();
 
     // Valor Coins for first-try correct answers, capped per session.
-    const coins = Math.min(COIN_SESSION_CAP, finalFirstTry * COINS_PER_FIRST_TRY);
+    const coins = Math.min(total * COINS_PER_FIRST_TRY, finalFirstTry * COINS_PER_FIRST_TRY);
     if (coins > 0) {
       const award = await awardCoins(
         user.id,
@@ -2030,7 +2031,7 @@ export default function Teacher() {
                           printWorksheet(
                             skill,
                             student ? `${student.first_name} ${student.last_name}` : studentName,
-                            generatePracticeSet(skill, PRACTICE_COUNT),
+                            generatePracticeSet(skill),
                           )
                         }
                         className="btn-ghost px-6 py-3 text-base"
@@ -2550,7 +2551,7 @@ export default function Teacher() {
                           printWorksheet(
                             activeSkill,
                             student ? `${student.first_name} ${student.last_name}` : studentName,
-                            generatePracticeSet(activeSkill, PRACTICE_COUNT),
+                            generatePracticeSet(activeSkill),
                           )
                         }
                         className="btn-ghost px-6 py-3.5 text-base"
@@ -2567,9 +2568,9 @@ export default function Teacher() {
                         : 'Answers save automatically as you go — safe to refresh.'}
                     </p>
                     <p className="mt-2 text-sm text-navy-500">
-                      {PRACTICE_COUNT} questions · type or tap your answer · earn{' '}
+                      {practiceCountForSkill(activeSkill)} questions · type or tap your answer · earn{' '}
                       {COINS_PER_FIRST_TRY} Valor Coins for every first-try correct answer
-                      (up to {COIN_SESSION_CAP}).
+                      (up to {practiceCountForSkill(activeSkill) * COINS_PER_FIRST_TRY}).
                     </p>
                   </div>
                 </section>

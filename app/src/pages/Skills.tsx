@@ -173,7 +173,7 @@ function SkillTree({
     [...subjectSkills]
       .sort((a, b) => (chainIndex.get(a.id) ?? 0) - (chainIndex.get(b.id) ?? 0))
       .forEach((skill) => {
-        const grade = skill.grade_band ?? 'Kindergarten';
+        const grade = skill.grade_band ?? 'Ungraded';
         const domain = skill.domain ?? 'General';
         if (!gradeGroups.has(grade)) gradeGroups.set(grade, new Map());
         const domains = gradeGroups.get(grade)!;
@@ -537,8 +537,8 @@ export default function Skills() {
         const subjectDiff = SUBJECTS.indexOf(a.subject) - SUBJECTS.indexOf(b.subject);
         if (subjectDiff !== 0) return subjectDiff;
         const gradeDiff =
-          GRADE_BANDS.indexOf((a.grade_band ?? 'Kindergarten') as GradeBand) -
-          GRADE_BANDS.indexOf((b.grade_band ?? 'Kindergarten') as GradeBand);
+          (a.grade_band ? GRADE_BANDS.indexOf(a.grade_band as GradeBand) : 99) -
+          (b.grade_band ? GRADE_BANDS.indexOf(b.grade_band as GradeBand) : 99);
         if (gradeDiff !== 0) return gradeDiff;
         return a.sort_order - b.sort_order;
       });
@@ -555,7 +555,7 @@ export default function Skills() {
         result.push(subjectGroup);
       }
       subjectGroup.shown += 1;
-      const grade = skill.grade_band ?? 'Kindergarten';
+      const grade = skill.grade_band ?? 'Ungraded';
       let gradeGroup = subjectGroup.grades.find((g) => g.grade === grade);
       if (!gradeGroup) {
         gradeGroup = { grade, domains: [] };
@@ -596,7 +596,7 @@ export default function Skills() {
       const mastered = (levelFor(skill.id)?.level ?? 'Not Introduced') === 'Mastered';
       entry.total += 1;
       if (mastered) entry.mastered += 1;
-      if ((skill.grade_band ?? 'Kindergarten') === studentGradeBand) {
+      if (skill.grade_band === studentGradeBand) {
         entry.gradeTotal += 1;
         if (mastered) entry.gradeMastered += 1;
       }
