@@ -12,6 +12,7 @@ import {
   clearNamePronunciation,
   effectivePronunciation,
   getNamePronunciation,
+  normalizePronunciation,
   presetPronunciation,
   setNamePronunciation,
 } from '../lib/namePronunciation';
@@ -56,7 +57,7 @@ export default function Students() {
       grade_level: s.grade_level ?? '',
       notes: s.notes ?? '',
       reward_world: s.reward_world ?? 'avatar',
-      name_pronunciation: s.name_pronunciation ?? getNamePronunciation(s.id) ?? presetPronunciation(s.first_name) ?? '',
+      name_pronunciation: normalizePronunciation(s.first_name, s.name_pronunciation ?? getNamePronunciation(s.id) ?? presetPronunciation(s.first_name) ?? ''),
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -81,7 +82,7 @@ export default function Students() {
       reward_world: form.reward_world,
     };
     const wasEditing = Boolean(editing);
-    const pronunciation = form.name_pronunciation.trim();
+    const pronunciation = normalizePronunciation(payload.first_name, form.name_pronunciation);
     // Try saving the pronunciation to Supabase so it follows the student
     // across devices; if that column does not exist yet (SQL not run),
     // save without it and keep the pronunciation on this device instead.
@@ -168,7 +169,7 @@ export default function Students() {
                   value={form.name_pronunciation}
                   onChange={(e) => setForm({ ...form, name_pronunciation: e.target.value })}
                   className="input min-w-[180px] flex-1"
-                  placeholder={form.first_name.trim() ? `e.g. how "${form.first_name.trim()}" should sound` : 'e.g. Ray-ah'}
+                  placeholder={form.first_name.trim() ? `e.g. how "${form.first_name.trim()}" should sound` : 'e.g. Rayuh'}
                   aria-label="How the teacher pronounces the name"
                 />
                 <button
@@ -189,7 +190,7 @@ export default function Students() {
                 </button>
               </span>
               <span className="mt-1 block text-[13px] font-medium normal-case tracking-normal text-navy-500">
-                Spell it the way it sounds — Rhea is “Ray-ah”. Leave blank and the teacher
+                Spell it the way it sounds — Rhea is “Rayuh”. Leave blank and the teacher
                 says the name as written. The name on screen never changes.
               </span>
             </label>
