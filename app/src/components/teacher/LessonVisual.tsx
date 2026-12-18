@@ -1,5 +1,6 @@
 import type { LessonVisualSpec } from '../../lib/lessons';
 import MovementDemo from './MovementDemo';
+import PlantGrowthAnimation from './PlantGrowthAnimation';
 import { movementStep, type MovementStep } from '../../lib/movement';
 
 /* Inline SVG visual models for AI Teacher lessons. No external images. */
@@ -694,7 +695,7 @@ function DiagramVisual({ title, items }: { title: string; items: { label: string
   );
 }
 
-export default function LessonVisual({ visual }: { visual: LessonVisualSpec }) {
+export default function LessonVisual({ visual, studentId }: { visual: LessonVisualSpec; studentId?: string | null }) {
   switch (visual.kind) {
     case 'array':
       return (
@@ -770,6 +771,8 @@ export default function LessonVisual({ visual }: { visual: LessonVisualSpec }) {
       return (<Frame caption={visual.caption}><MapVisual /></Frame>);
     case 'cycle':
       return (<Frame caption={visual.caption}><CycleVisual title={visual.title} stages={visual.stages} /></Frame>);
+    case 'plantGrowth':
+      return (<Frame caption={visual.caption}><PlantGrowthAnimation studentId={studentId} /></Frame>);
     case 'foodChain':
       return (<Frame caption={visual.caption}><FoodChainVisual /></Frame>);
     case 'storyMap':
