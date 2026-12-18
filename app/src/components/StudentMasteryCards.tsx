@@ -149,7 +149,7 @@ export default function StudentMasteryCards({
     const allowedSubjects = subjectsForGrade(gradeNum);
     const ready = skills
       .filter((s) => (levelBySkill.get(s.id) ?? 'Not Introduced') === 'Not Introduced')
-      .filter((s) => (s.grade_band ?? 'Kindergarten') === gradeBand)
+      .filter((s) => s.grade_band === gradeBand) // ungraded starter rows are not Kindergarten
       .filter((s) => allowedSubjects.includes(s.subject))
       .filter(
         (s) =>
