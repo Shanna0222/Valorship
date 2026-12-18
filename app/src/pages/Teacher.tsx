@@ -1198,7 +1198,7 @@ export default function Teacher() {
   function testTeacherVoice() {
     setSpeaking('voice-test');
     speak(
-      "Hello. I'm your Valorship teacher. We'll take this one step at a time, and I'll explain each idea before asking you to try it.",
+      `Hello, ${studentName}. I'm your Valorship teacher. We'll take this one step at a time, and I'll explain each idea before asking you to try it.`,
       { voiceURI, onEnd: () => setSpeaking(null) },
     );
   }
@@ -1828,7 +1828,7 @@ export default function Teacher() {
                               onClick={() => {
                                 setSpeaking('voice-test');
                                 speak(
-                                  "Hello. I'm your Valorship teacher. We'll take this one step at a time, and I'll explain each idea before asking you to try it.",
+                                  `Hello, ${studentName}. I'm your Valorship teacher. We'll take this one step at a time, and I'll explain each idea before asking you to try it.`,
                                   { voiceURI: v.voiceURI, onEnd: () => setSpeaking(null) },
                                 );
                               }}

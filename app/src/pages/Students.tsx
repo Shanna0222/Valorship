@@ -8,6 +8,14 @@ import { Avatar, EmptyState, IconPlus, IconStudents, LoadingState, PageHeader } 
 import type { RewardWorld, Student } from '../lib/types';
 import BreakManager from '../components/BreakManager';
 import { usePortal } from '../context/PortalContext';
+import {
+  clearNamePronunciation,
+  effectivePronunciation,
+  getNamePronunciation,
+  presetPronunciation,
+  setNamePronunciation,
+} from '../lib/namePronunciation';
+import { speak } from '../lib/speech';
 
 export default function Students() {
   const { user, configured } = useAuth();
@@ -33,7 +41,7 @@ export default function Students() {
     }
   }, [location.state]);
   const [editing, setEditing] = useState<Student | null>(null);
-  const [form, setForm] = useState({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar' as RewardWorld });
+  const [form, setForm] = useState({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar' as RewardWorld, name_pronunciation: '' });
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -48,13 +56,14 @@ export default function Students() {
       grade_level: s.grade_level ?? '',
       notes: s.notes ?? '',
       reward_world: s.reward_world ?? 'avatar',
+      name_pronunciation: s.name_pronunciation ?? getNamePronunciation(s.id) ?? presetPronunciation(s.first_name) ?? '',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function resetForm() {
     setEditing(null);
-    setForm({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar' });
+    setForm({ first_name: '', last_name: '', birth_date: '', grade_level: '', notes: '', reward_world: 'avatar', name_pronunciation: '' });
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -72,14 +81,26 @@ export default function Students() {
       reward_world: form.reward_world,
     };
     const wasEditing = Boolean(editing);
-    const { data, error: err } = editing
-      ? await supabase.from('students').update(payload).eq('id', editing.id).select('id').single()
-      : await supabase.from('students').insert(payload).select('id').single();
+    const pronunciation = form.name_pronunciation.trim();
+    // Try saving the pronunciation to Supabase so it follows the student
+    // across devices; if that column does not exist yet (SQL not run),
+    // save without it and keep the pronunciation on this device instead.
+    const withPronunciation = { ...payload, name_pronunciation: pronunciation || null };
+    let result = editing
+      ? await supabase.from('students').update(withPronunciation).eq('id', editing.id).select('id').single()
+      : await supabase.from('students').insert(withPronunciation).select('id').single();
+    if (result.error && /name_pronunciation|schema cache|column/i.test(result.error.message)) {
+      result = editing
+        ? await supabase.from('students').update(payload).eq('id', editing.id).select('id').single()
+        : await supabase.from('students').insert(payload).select('id').single();
+    }
+    const { data, error: err } = result;
     setBusy(false);
     if (err) {
       setFormError(err.message);
       return;
     }
+    if (data?.id) setNamePronunciation(data.id, payload.first_name, pronunciation);
     resetForm();
     await reload();
     if (!wasEditing && data?.id) {
@@ -94,7 +115,7 @@ export default function Students() {
     if (!window.confirm(`Delete ${s.first_name} ${s.last_name}? Their attendance, grades, and skill records will also be deleted.`)) return;
     const { error: err } = await supabase.from('students').delete().eq('id', s.id);
     if (err) setFormError(err.message);
-    else reload();
+    else { clearNamePronunciation(s.id); reload(); }
   }
 
   return (
@@ -139,6 +160,38 @@ export default function Students() {
             <label className="label">
               Last name
               <input required value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} className="input" placeholder="Family name" />
+            </label>
+            <label className="label sm:col-span-2">
+              How the teacher pronounces the name <span className="label-hint">(optional)</span>
+              <span className="flex flex-wrap items-center gap-2.5">
+                <input
+                  value={form.name_pronunciation}
+                  onChange={(e) => setForm({ ...form, name_pronunciation: e.target.value })}
+                  className="input min-w-[180px] flex-1"
+                  placeholder={form.first_name.trim() ? `e.g. how "${form.first_name.trim()}" should sound` : 'e.g. Ray-ah'}
+                  aria-label="How the teacher pronounces the name"
+                />
+                <button
+                  type="button"
+                  className="btn-ghost min-h-[48px] px-4 py-2 text-sm"
+                  onClick={() => {
+                    const first = form.first_name.trim() || 'Student';
+                    const spoken = form.name_pronunciation.trim();
+                    // Preview only: speak() respells synchronously, then
+                    // the temporary entry is removed so cancelling the
+                    // form does not save a pronunciation.
+                    if (spoken) setNamePronunciation('__preview__', first, spoken);
+                    speak(`Hello, ${first}. I'm your Valorship teacher.`);
+                    clearNamePronunciation('__preview__');
+                  }}
+                >
+                  🔊 Hear it
+                </button>
+              </span>
+              <span className="mt-1 block text-[13px] font-medium normal-case tracking-normal text-navy-500">
+                Spell it the way it sounds — Rhea is “Ray-ah”. Leave blank and the teacher
+                says the name as written. The name on screen never changes.
+              </span>
             </label>
             <label className="label">
               Birth date <span className="label-hint">(optional)</span>
@@ -235,6 +288,9 @@ export default function Students() {
                       </span>
                       <span className="pill bg-navy-50 text-navy-600 ring-navy-200">
                         {s.reward_world === 'garage' ? 'The Garage' : 'Avatar Studio'} · {s.coins ?? 0} coins
+                      </span>
+                      <span className="pill bg-navy-50 text-navy-600 ring-navy-200">
+                        🔊 Teacher says “{effectivePronunciation(s.id, s.first_name)}”
                       </span>
                       {s.birth_date && (
                         <span className="text-xs font-medium text-navy-400">Born {s.birth_date}</span>
