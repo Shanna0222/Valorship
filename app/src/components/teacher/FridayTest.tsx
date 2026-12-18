@@ -22,7 +22,14 @@ import {
 } from '../../lib/drawings';
 import { generateLesson } from '../../lib/lessons';
 import { IconCheck, IconSpeaker, IconStop } from '../ui';
-import { checkAnswer, generatePracticeSet, type PracticeQuestion } from '../../lib/practice';
+import {
+  checkAnswer,
+  fridayTestCountForGrade,
+  generatePracticeSet,
+  practiceCountForGrade,
+  type PracticeQuestion,
+} from '../../lib/practice';
+import { gradeNumber, normalizeGrade } from '../../lib/teacher';
 import { awardCoins } from '../../lib/rewards';
 import { postGrades } from '../../lib/gradebook';
 import { createRecommendation } from '../../lib/recommendations';
@@ -78,7 +85,13 @@ interface FridaySave {
   sentDrawings?: AnswerDrawing[];
 }
 
-const COMPLETION_COINS = 15;
+/* Completion coins scale with grade, like the question count. */
+function completionCoinsForGrade(grade: number): number {
+  if (grade <= 2) return 10;
+  if (grade <= 5) return 15;
+  if (grade <= 8) return 20;
+  return 25;
+}
 
 function mondayOfThisWeek(now = new Date()): Date {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -298,18 +311,31 @@ export default function FridayTest({
     [testSkills],
   );
 
+  /* Higher grade = longer Friday Test (K–2: ~16, 3–5: ~20, 6–8: ~30,
+     9–12: ~40 total), spread across the subjects touched this week and
+     capped per subject at the workbook count for the grade. */
+  const studentGrade = gradeNumber(normalizeGrade(student.grade_level));
+  const completionCoins = completionCoinsForGrade(studentGrade);
+  const perSubjectCount = Math.max(
+    1,
+    Math.min(
+      practiceCountForGrade(studentGrade),
+      Math.round(fridayTestCountForGrade(studentGrade) / Math.max(subjectsTouched.length, 1)),
+    ),
+  );
+
   function buildTest() {
     // Explicit start: replace any saved test with a fresh one.
     clearAutosave(autosaveKey('friday', student.id));
     setSessionOwner(student.id);
     setRestoredSession(false);
-    const perSubject = Math.max(1, Math.min(5, Math.floor(20 / Math.max(subjectsTouched.length, 1))));
+    const perSubject = perSubjectCount;
     const built: TestQuestion[] = [];
     subjectsTouched.forEach((subject) => {
       const subjectSkills = testSkills.filter((w) => w.skill.subject === subject);
       const pools = subjectSkills.map((w) => ({
         skill: w.skill,
-        questions: generatePracticeSet(w.skill, 10),
+        questions: generatePracticeSet(w.skill, perSubject + 8),
         cursor: 0,
       }));
       const seenPrompts = new Set<string>();
@@ -543,12 +569,12 @@ export default function FridayTest({
     const award = await awardCoins(
       userId,
       student.id,
-      COMPLETION_COINS,
+      completionCoins,
       `Friday Test completed — week of ${formatDate(monday)}`,
     );
     if (award.balance !== null) {
       onCoinsAwarded(
-        COMPLETION_COINS,
+        completionCoins,
         `${student.first_name} finished the Friday Test — ${award.balance} coins saved up.`,
       );
     }
@@ -704,9 +730,9 @@ export default function FridayTest({
                   Start Friday Test
                 </button>
                 <p className="mt-3 text-sm text-navy-500">
-                  About {Math.min(20, subjectsTouched.length * 5)} questions ·{' '}
+                  About {subjectsTouched.length * perSubjectCount} questions ·{' '}
                   {subjectsTouched.join(', ')} · no hints during the test · review at the end ·{' '}
-                  {COMPLETION_COINS} Valor Coins for finishing
+                  {completionCoins} Valor Coins for finishing
                 </p>
               </>
             )}
@@ -935,7 +961,7 @@ export default function FridayTest({
               </p>
               <p className="mt-2 font-display text-6xl font-bold">{scorePct}%</p>
               <p className="mt-2 text-lg text-navy-100">
-                {correctCount} of {questions.length} correct · {COMPLETION_COINS} Valor Coins earned
+                {correctCount} of {questions.length} correct · {completionCoins} Valor Coins earned
               </p>
             </div>
 

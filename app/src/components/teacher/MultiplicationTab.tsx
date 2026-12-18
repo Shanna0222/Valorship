@@ -25,20 +25,22 @@ import {
   type SelectedDrawing,
 } from '../../lib/drawings';
 import { generateLesson } from '../../lib/lessons';
-import type { PracticeQuestion } from '../../lib/practice';
+import { practiceCountForGrade, type PracticeQuestion } from '../../lib/practice';
+import { gradeNumber } from '../../lib/teacher';
 import type { Skill } from '../../lib/types';
 
 /* ---------------------------------------------------------------------------
    Multiplication tab: interactive 1–12 times-table chart plus a practice
    mode (choose a table or mixed) with typed answers, instant checking,
    streaks, and Valor Coins consistent with workbook practice sessions
-   (+2 per first-try correct, capped at 20, saved as evidence).
+   (+2 per first-try correct, cap scales with grade, saved as evidence).
+   Fact count scales by grade like workbook practice (K–2: 8 … 9–12: 20);
+   older grades also multiply by larger second factors so a single table
+   still yields that many unique facts.
 --------------------------------------------------------------------------- */
 
 const TABLES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const QUESTION_COUNT = 10;
 const COINS_PER_FIRST_TRY = 2;
-const COIN_SESSION_CAP = 20;
 
 interface Fact {
   a: number;
@@ -62,14 +64,15 @@ interface MultiplicationSave {
   sentDrawings?: AnswerDrawing[];
 }
 
-function makeFacts(table: number | 'mixed'): Fact[] {
+function makeFacts(table: number | 'mixed', count: number, grade: number): Fact[] {
   const facts: Fact[] = [];
   const seen = new Set<string>();
   let guard = 0;
-  while (facts.length < QUESTION_COUNT && guard < 200) {
+  const maxB = grade >= 9 ? 20 : grade >= 6 ? 15 : 12;
+  while (facts.length < count && guard < count * 50) {
     guard += 1;
     const a = table === 'mixed' ? 2 + Math.floor(Math.random() * 11) : table;
-    const b = 2 + Math.floor(Math.random() * 11);
+    const b = 2 + Math.floor(Math.random() * (maxB - 1));
     const key = `${a}x${b}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -98,6 +101,9 @@ export default function MultiplicationTab({
   onCoinsAwarded: (amount: number, message: string) => void;
 }) {
   const { isStudentPortal } = usePortal();
+  const grade = gradeNumber(gradeBand);
+  const questionCount = practiceCountForGrade(grade);
+  const coinSessionCap = questionCount * COINS_PER_FIRST_TRY;
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 6, col: 7 });
   const [tableChoice, setTableChoice] = useState<number | 'mixed'>('mixed');
   const [showBoard, setShowBoard] = useState(false);
@@ -278,7 +284,7 @@ export default function MultiplicationTab({
     clearAutosave(autosaveKey('multiplication', studentId));
     setSessionOwner(studentId);
     setRestoredSession(false);
-    setFacts(makeFacts(tableChoice));
+    setFacts(makeFacts(tableChoice, questionCount, grade));
     setIndex(0);
     setInput('');
     setAttempts(0);
@@ -362,7 +368,7 @@ export default function MultiplicationTab({
     setSessionOwner(null);
     setRestoredSession(false);
 
-    const total = facts.length || QUESTION_COUNT;
+    const total = facts.length || questionCount;
     const tableLabel = tableChoice === 'mixed' ? 'mixed tables' : `${tableChoice}s`;
     // Teacher posts the grade straight to the gradebook.
     const gradeErr = await postGrades([
@@ -413,7 +419,7 @@ export default function MultiplicationTab({
       }),
     );
 
-    const coins = Math.min(COIN_SESSION_CAP, finalFirstTry * COINS_PER_FIRST_TRY);
+    const coins = Math.min(total * COINS_PER_FIRST_TRY, finalFirstTry * COINS_PER_FIRST_TRY);
     if (coins > 0) {
       const award = await awardCoins(
         userId,
@@ -578,8 +584,8 @@ export default function MultiplicationTab({
           <div>
             <h3 className="section-title">Multiplication practice</h3>
             <p className="mt-1 text-sm text-navy-500">
-              {QUESTION_COUNT} facts · type your answer · +{COINS_PER_FIRST_TRY} Valor Coins
-              per first-try correct (up to {COIN_SESSION_CAP})
+              {questionCount} facts · type your answer · +{COINS_PER_FIRST_TRY} Valor Coins
+              per first-try correct (up to {coinSessionCap})
             </p>
           </div>
           {practicing && (
