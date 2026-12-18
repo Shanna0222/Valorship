@@ -17,8 +17,29 @@ import {
   setBadgesEnabled,
   updateCustomReward,
 } from '../lib/customRewards';
-import AvatarScene, { type EquippedMap } from '../components/rewards/AvatarScene';
-import GarageScene from '../components/rewards/GarageScene';
+import AvatarStudioPanel, {
+  AVATAR_LOOK_CATEGORIES,
+  previewLook,
+} from '../components/rewards/AvatarStudioPanel';
+import GarageStudioPanel, {
+  GARAGE_CONFIG_CATEGORIES,
+  previewConfig,
+} from '../components/rewards/GarageStudioPanel';
+import { DEFAULT_LOOK, type AvatarLook } from '../components/rewards/AvatarCharacter';
+import { DEFAULT_GARAGE, type GarageConfig } from '../components/rewards/GarageShowroom';
+import type { PreviewState } from '../components/rewards/studioShared';
+import {
+  AVATAR_LOOK_KEY,
+  GARAGE_CONFIG_KEY,
+  equippedSnapshot,
+  loadLocalStudio,
+  makeStudioSave,
+  parseStudioSave,
+  pickNewer,
+  saveLocalStudio,
+  serializeStudioSave,
+} from '../components/rewards/studioPersistence';
+import { useCalmClear } from '../lib/calmClear';
 import { BeatPlayer, coinChime, revEngine, type BeatKind } from '../components/rewards/audio';
 import {
   Avatar,
@@ -99,6 +120,31 @@ export default function Rewards() {
   const [musicOn, setMusicOn] = useState(false);
   const playerRef = useRef<BeatPlayer | null>(null);
   const revTimer = useRef<number | null>(null);
+  // Avatar Studio / Garage customization (approved sample designs, now real).
+  // Look/config persist in student_loadout extra keys (__avatarLook /
+  // __garageConfig JSON strings) plus a per-student localStorage fallback.
+  // Previewing a shop item only changes local state — coins move solely in
+  // handleUnlock, and student_unlocks rows are never deleted.
+  const [avatarLook, setAvatarLook] = useState<AvatarLook>(DEFAULT_LOOK);
+  const [garageConfig, setGarageConfig] = useState<GarageConfig>(DEFAULT_GARAGE);
+  const [previewItem, setPreviewItem] = useState<RewardItem | null>(null);
+  const [motionOverride, setMotionOverride] = useState<boolean | null>(null);
+  const [loadoutLoadedFor, setLoadoutLoadedFor] = useState<string | null>(null);
+  const [studioReadyFor, setStudioReadyFor] = useState<string | null>(null);
+  const [studioSaveNotice, setStudioSaveNotice] = useState<string | null>(null);
+  const loadoutRef = useRef<StudentLoadout>({});
+  const avatarLookRef = useRef<AvatarLook>(DEFAULT_LOOK);
+  const garageConfigRef = useRef<GarageConfig>(DEFAULT_GARAGE);
+  const studioInitFor = useRef<string | null>(null);
+  const studioSaveTimer = useRef<number | null>(null);
+  const studioSaveVersion = useRef(0);
+  // Local loadout changes not yet confirmed in Supabase; while set, a
+  // reload must not clobber them with the older cloud copy.
+  const loadoutDirtyFor = useRef<string | null>(null);
+  const sceneRef = useRef<HTMLElement | null>(null);
+  const calm = useCalmClear(selectedStudent);
+  const calmPaused = calm.enabled && calm.reduceAnimations;
+  const motion = motionOverride ?? !calmPaused;
   // Badges + parent custom rewards (P8). Kept separate from the shop error
   // state so a missing schema-v2 never blocks the Reward Worlds.
   const [customRewards, setCustomRewards] = useState<CustomReward[]>([]);
@@ -147,7 +193,10 @@ export default function Rewards() {
   }, [user]);
 
   const reloadStudentRewards = useCallback(async () => {
-    if (!supabase || !user || !selectedStudent) return;
+    if (!supabase || !user || !selectedStudent) {
+      if (selectedStudent) setLoadoutLoadedFor(selectedStudent);
+      return;
+    }
     const [unlockRes, loadoutRes, ledgerRes] = await Promise.all([
       supabase.from('student_unlocks').select('*').eq('student_id', selectedStudent),
       supabase.from('student_loadout').select('*').eq('student_id', selectedStudent).maybeSingle(),
@@ -160,8 +209,13 @@ export default function Rewards() {
     ]);
     if (unlockRes.error) setError(unlockRes.error.message);
     setUnlocks((unlockRes.data as StudentUnlock[]) ?? []);
-    setLoadout((loadoutRes.data?.equipped as StudentLoadout) ?? {});
+    if (loadoutDirtyFor.current !== selectedStudent) {
+      const cloudLoadout = (loadoutRes.data?.equipped as StudentLoadout) ?? {};
+      loadoutRef.current = cloudLoadout;
+      setLoadout(cloudLoadout);
+    }
     setLedger((ledgerRes.data as CoinLedgerEntry[]) ?? []);
+    setLoadoutLoadedFor(selectedStudent);
   }, [user, selectedStudent]);
 
   useEffect(() => {
@@ -198,19 +252,24 @@ export default function Rewards() {
   // Stop music/dance when switching student or world, and on unmount.
   useEffect(() => {
     stopAllSound();
+    setPreviewItem(null);
+    setMotionOverride(null);
   }, [selectedStudent, world, stopAllSound]);
   useEffect(
     () => () => {
       playerRef.current?.stop();
       if (revTimer.current) window.clearTimeout(revTimer.current);
+      // Any pending studio save already wrote its localStorage fallback,
+      // so dropping the debounce timer here loses nothing on this device.
+      if (studioSaveTimer.current) window.clearTimeout(studioSaveTimer.current);
     },
     [],
   );
 
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const unlockedIds = useMemo(() => new Set(unlocks.map((u) => u.item_id)), [unlocks]);
-  const equipped = useMemo<EquippedMap>(() => {
-    const map: EquippedMap = {};
+  const equipped = useMemo<Record<string, RewardItem>>(() => {
+    const map: Record<string, RewardItem> = {};
     Object.entries(loadout).forEach(([category, itemId]) => {
       const item = itemById.get(itemId);
       if (item) map[category] = item;
@@ -218,8 +277,239 @@ export default function Rewards() {
     return map;
   }, [loadout, itemById]);
 
+  // What the scene shows: saved look/config, with a tapped shop item
+  // previewed on top (free, local only), dance pose, and music effect.
+  const shownAvatarLook = useMemo<AvatarLook>(() => {
+    let look = avatarLook;
+    if (previewItem?.world === 'avatar') look = previewLook(look, previewItem);
+    if (dancing) look = { ...look, pose: 'dance' };
+    return { ...look, motion };
+  }, [avatarLook, previewItem, dancing, motion]);
+  const shownGarageConfig = useMemo<GarageConfig>(() => {
+    let cfg = garageConfig;
+    if (previewItem?.world === 'garage') cfg = previewConfig(cfg, previewItem);
+    if (musicOn) cfg = { ...cfg, effect: 'notes' };
+    return cfg;
+  }, [garageConfig, previewItem, musicOn]);
+
   const categories = world === 'avatar' ? AVATAR_CATEGORIES : GARAGE_CATEGORIES;
   const worldItems = items.filter((i) => i.world === world);
+
+
+  /* Avatar Studio / Garage persistence ------------------------------------
+     Look/config save into student_loadout extra keys (__avatarLook /
+     __garageConfig JSON strings; equipped is Record<string,string>) AND a
+     per-student localStorage fallback written first, so a failed cloud
+     save never loses the student's choices on this device. Every save
+     merges over the latest loadout ref — category keys and extra keys
+     are never dropped, and student_unlocks is never touched here. */
+
+  function buildStudioLoadout(
+    baseLoadout: StudentLoadout,
+    look: AvatarLook,
+    cfg: GarageConfig,
+    savedAt: number,
+  ): StudentLoadout {
+    return {
+      ...baseLoadout,
+      [AVATAR_LOOK_KEY]: serializeStudioSave(
+        makeStudioSave(look, equippedSnapshot(baseLoadout, AVATAR_LOOK_CATEGORIES), savedAt),
+      ),
+      [GARAGE_CONFIG_KEY]: serializeStudioSave(
+        makeStudioSave(cfg, equippedSnapshot(baseLoadout, GARAGE_CONFIG_CATEGORIES), savedAt),
+      ),
+    };
+  }
+
+  async function upsertLoadout(
+    studentId: string,
+    nextLoadout: StudentLoadout,
+    version: number,
+  ): Promise<boolean> {
+    if (!supabase || !user) {
+      loadoutDirtyFor.current = studentId;
+      setStudioSaveNotice('Saved on this device. It will sync to the cloud when you are signed in.');
+      return false;
+    }
+    const { error: err } = await supabase.from('student_loadout').upsert(
+      {
+        student_id: studentId,
+        parent_id: user.id,
+        equipped: nextLoadout,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id' },
+    );
+    if (err) {
+      // Graceful failure: choices already live in state + localStorage.
+      loadoutDirtyFor.current = studentId;
+      setStudioSaveNotice(
+        'Saved on this device — the cloud save did not go through, so this look will sync next time it can. Nothing you unlocked is affected.',
+      );
+      return false;
+    }
+    if (version === studioSaveVersion.current) {
+      if (loadoutDirtyFor.current === studentId) loadoutDirtyFor.current = null;
+      setStudioSaveNotice(null);
+    }
+    return true;
+  }
+
+  /** Save look/config (+ any equipped-category change in baseLoadout). */
+  function persistStudio(
+    studentId: string,
+    nextLook: AvatarLook,
+    nextCfg: GarageConfig,
+    baseLoadout: StudentLoadout = loadoutRef.current,
+    immediate = false,
+  ): Promise<boolean> {
+    const savedAt = Date.now();
+    const nextLoadout = buildStudioLoadout(baseLoadout, nextLook, nextCfg, savedAt);
+    loadoutRef.current = nextLoadout;
+    setLoadout(nextLoadout);
+    loadoutDirtyFor.current = studentId;
+    saveLocalStudio(studentId, {
+      savedAt,
+      avatar: makeStudioSave(nextLook, equippedSnapshot(baseLoadout, AVATAR_LOOK_CATEGORIES), savedAt),
+      garage: makeStudioSave(nextCfg, equippedSnapshot(baseLoadout, GARAGE_CONFIG_CATEGORIES), savedAt),
+      loadout: equippedSnapshot(baseLoadout, [...AVATAR_CATEGORIES, ...GARAGE_CATEGORIES]),
+    });
+    const version = ++studioSaveVersion.current;
+    if (studioSaveTimer.current) window.clearTimeout(studioSaveTimer.current);
+    if (immediate) return upsertLoadout(studentId, nextLoadout, version);
+    // Debounce rapid customization taps into one cloud upsert. A newer
+    // save (higher version) supersedes this snapshot, so a stale debounce
+    // can never overwrite a just-equipped item.
+    studioSaveTimer.current = window.setTimeout(() => {
+      if (version === studioSaveVersion.current) {
+        void upsertLoadout(studentId, nextLoadout, version);
+      }
+    }, 700);
+    return Promise.resolve(true);
+  }
+
+  function updateAvatarLook(patch: Partial<AvatarLook>) {
+    if (!student || studioReadyFor !== student.id) return;
+    setPreviewItem(null);
+    const next = { ...avatarLookRef.current, ...patch };
+    avatarLookRef.current = next;
+    setAvatarLook(next);
+    void persistStudio(student.id, next, garageConfigRef.current);
+  }
+
+  function updateGarageConfig(patch: Partial<GarageConfig>) {
+    if (!student || studioReadyFor !== student.id) return;
+    setPreviewItem(null);
+    const next = { ...garageConfigRef.current, ...patch };
+    garageConfigRef.current = next;
+    setGarageConfig(next);
+    void persistStudio(student.id, avatarLookRef.current, next);
+  }
+
+  /** Reflect a bought/equipped catalog item on the character/car and save
+      it together with the equipped-category change in one upsert. Dance
+      Moves / Music are actions, so they don't rewrite the saved look. */
+  function applyItemToStudio(item: RewardItem, baseLoadout: StudentLoadout): Promise<boolean> {
+    if (!student) return Promise.resolve(false);
+    let nextLook = avatarLookRef.current;
+    let nextCfg = garageConfigRef.current;
+    if (item.world === 'avatar' && AVATAR_LOOK_CATEGORIES.includes(item.category)) {
+      nextLook = previewLook(nextLook, item);
+      avatarLookRef.current = nextLook;
+      setAvatarLook(nextLook);
+    }
+    if (item.world === 'garage' && GARAGE_CONFIG_CATEGORIES.includes(item.category)) {
+      nextCfg = previewConfig(nextCfg, item);
+      garageConfigRef.current = nextCfg;
+      setGarageConfig(nextCfg);
+    }
+    return persistStudio(student.id, nextLook, nextCfg, baseLoadout, true);
+  }
+
+  async function equipItem(item: RewardItem) {
+    // Safeguard: only owned items can equip; equipping never spends coins
+    // and never removes any unlock.
+    if (!student || studioReadyFor !== student.id || !unlockedIds.has(item.id)) return;
+    setPreviewItem(null);
+    setNotice(null);
+    await applyItemToStudio(item, { ...loadoutRef.current, [item.category]: item.id });
+    setNotice(`${item.name} equipped!`);
+  }
+
+  function previewShopItem(item: RewardItem) {
+    setPreviewItem((current) => (current?.id === item.id ? null : item));
+    sceneRef.current?.scrollIntoView({
+      behavior: calmPaused ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  }
+
+  // Initialize look/config once per student, after catalog + loadout load:
+  // newer of cloud extra keys vs this device's fallback wins, then any
+  // equipped catalog item not yet reflected in the saved look (equipped
+  // before this feature, or on another device) is applied on top.
+  useEffect(() => {
+    if (!selectedStudent || loading || loadoutLoadedFor !== selectedStudent) return;
+    if (studioInitFor.current === selectedStudent) return;
+    studioInitFor.current = selectedStudent;
+    const cloudLoadout = loadoutRef.current;
+    const local = loadLocalStudio(selectedStudent);
+    const cloudAvatar = parseStudioSave(cloudLoadout[AVATAR_LOOK_KEY], DEFAULT_LOOK);
+    const cloudGarage = parseStudioSave(cloudLoadout[GARAGE_CONFIG_KEY], DEFAULT_GARAGE);
+    const avatarSave = pickNewer(cloudAvatar, local?.avatar);
+    const garageSave = pickNewer(cloudGarage, local?.garage);
+    const localNewer =
+      !!local &&
+      local.savedAt > Math.max(cloudAvatar?.savedAt ?? 0, cloudGarage?.savedAt ?? 0);
+    // A newer device copy also restores equipped categories whose cloud
+    // save failed. Merge-only: categories are never removed.
+    const baseLoadout =
+      localNewer && local?.loadout ? { ...cloudLoadout, ...local.loadout } : cloudLoadout;
+    let look = avatarSave?.value ?? DEFAULT_LOOK;
+    let cfg = garageSave?.value ?? DEFAULT_GARAGE;
+    let reapplied = false;
+    for (const category of AVATAR_LOOK_CATEGORIES) {
+      const item = itemById.get(baseLoadout[category] ?? '');
+      if (item && avatarSave?.equipped[category] !== item.id) {
+        look = previewLook(look, item);
+        reapplied = true;
+      }
+    }
+    for (const category of GARAGE_CONFIG_CATEGORIES) {
+      const item = itemById.get(baseLoadout[category] ?? '');
+      if (item && garageSave?.equipped[category] !== item.id) {
+        cfg = previewConfig(cfg, item);
+        reapplied = true;
+      }
+    }
+    avatarLookRef.current = look;
+    setAvatarLook(look);
+    garageConfigRef.current = cfg;
+    setGarageConfig(cfg);
+    loadoutRef.current = baseLoadout;
+    setLoadout(baseLoadout);
+    setStudioReadyFor(selectedStudent);
+    if (localNewer || reapplied) {
+      // Heal the cloud copy and record which equipped items are reflected.
+      void persistStudio(selectedStudent, look, cfg, baseLoadout);
+    }
+    // persistStudio is stable enough for this once-per-student init.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedStudent, loading, loadoutLoadedFor, itemById]);
+
+  const previewState: PreviewState | null =
+    previewItem && previewItem.world === world
+      ? {
+          item: previewItem,
+          owned: unlockedIds.has(previewItem.id),
+          equipped: loadout[previewItem.category] === previewItem.id,
+          coins,
+          busy: busyItem === previewItem.id,
+          onUnlock: (item) => void handleUnlock(item),
+          onEquip: (item) => void equipItem(item),
+          onStop: () => setPreviewItem(null),
+        }
+      : null;
 
   // Custom rewards this student can redeem right now.
   const redeemableRewards = customRewards.filter(
@@ -244,23 +534,14 @@ export default function Rewards() {
     else reloadStudents();
   }
 
-  async function saveLoadout(next: StudentLoadout) {
-    if (!supabase || !user || !student) return;
-    setLoadout(next);
-    const { error: err } = await supabase.from('student_loadout').upsert(
-      {
-        student_id: student.id,
-        parent_id: user.id,
-        equipped: next,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'student_id' },
-    );
-    if (err) setError(err.message);
-  }
-
   async function handleUnlock(item: RewardItem) {
-    if (!supabase || !user || !student) return;
+    if (!supabase || !user || !student || busyItem || studioReadyFor !== student.id) return;
+    // Safeguard: never spend twice on an item that is already owned —
+    // purchased items stay unlocked forever, so just equip it instead.
+    if (unlockedIds.has(item.id)) {
+      await equipItem(item);
+      return;
+    }
     setBusyItem(item.id);
     setError(null);
     setNotice(null);
@@ -282,8 +563,23 @@ export default function Rewards() {
       return;
     }
     coinChime();
+    setUnlocks((current) =>
+      current.some((u) => u.item_id === item.id)
+        ? current
+        : [
+            ...current,
+            {
+              id: `local-${item.id}`,
+              parent_id: user.id,
+              student_id: student.id,
+              item_id: item.id,
+              unlocked_at: new Date().toISOString(),
+            },
+          ],
+    );
+    setPreviewItem(null);
     setNotice(`${item.name} unlocked and equipped! ${spend.balance} Valor Coins left.`);
-    await saveLoadout({ ...loadout, [item.category]: item.id });
+    await applyItemToStudio(item, { ...loadoutRef.current, [item.category]: item.id });
     await Promise.all([reloadStudentRewards(), reloadStudents()]);
     setBusyItem(null);
   }
@@ -496,7 +792,7 @@ export default function Rewards() {
       <PageHeader
         eyebrow="Reward Worlds"
         title={world === 'avatar' ? 'Avatar Studio' : 'The Garage'}
-        subtitle="Earn Valor Coins for mastered skills, present days, and great grades — then spend them on makeup, fashion, and dance moves, or build the muscle car of your dreams."
+        subtitle="Earn Valor Coins for mastered skills, present days, and great grades. Every student can choose the Avatar Studio, the Garage, or switch between both anytime — customize for free, preview shop items before you buy, and keep everything you unlock forever."
       />
 
       {error && <div className="alert-error mt-6">{error}</div>}
@@ -594,25 +890,49 @@ export default function Rewards() {
               </span>
               <span className="ml-auto hidden items-center gap-2 sm:flex">
                 {student && <Avatar firstName={student.first_name} lastName={student.last_name} size="h-7 w-7 text-[11px]" />}
-                {student?.first_name}&rsquo;s world, {student?.first_name}&rsquo;s rules — parents approve every mastery.
+                Both worlds are open to {student?.first_name} — switch anytime. Parents approve every mastery.
               </span>
             </div>
           </div>
 
-          {/* Scene ---------------------------------------------------------- */}
+          {/* Scene + customization studio --------------------------------- */}
           <section
-            className={`card animate-fade-up mx-auto mt-6 w-full overflow-hidden ${
-              world === 'avatar' ? 'max-w-[600px]' : 'max-w-[980px]'
-            }`}
+            ref={sceneRef}
+            className="card animate-fade-up mx-auto mt-6 w-full max-w-[980px] scroll-mt-4 overflow-hidden"
             style={{ animationDelay: '140ms' }}
           >
-            <div className="px-3 pt-3 sm:px-4 sm:pt-4">
-              {world === 'avatar' ? (
-                <AvatarScene equipped={equipped} dancing={dancing} studentName={student?.first_name ?? 'Student'} />
-              ) : (
-                <GarageScene equipped={equipped} revving={revving} studentName={student?.first_name ?? 'Student'} />
-              )}
-            </div>
+            {studioReadyFor !== student?.id ? (
+              <div className="px-5 py-14 text-center text-sm font-medium text-navy-500" aria-busy="true">
+                Loading {student?.first_name ?? 'your'} saved look…
+              </div>
+            ) : world === 'avatar' ? (
+              <AvatarStudioPanel
+                look={avatarLook}
+                shownLook={shownAvatarLook}
+                onChange={updateAvatarLook}
+                motion={motion}
+                calmPaused={calmPaused}
+                onToggleMotion={() => setMotionOverride(!motion)}
+                preview={previewState}
+              />
+            ) : (
+              <GarageStudioPanel
+                cfg={garageConfig}
+                shownCfg={shownGarageConfig}
+                onChange={updateGarageConfig}
+                motion={motion}
+                calmPaused={calmPaused}
+                onToggleMotion={() => setMotionOverride(!motion)}
+                preview={previewState}
+                revving={revving}
+                studentName={student?.first_name ?? 'Student'}
+              />
+            )}
+            {studioSaveNotice && (
+              <p className="mx-5 mb-2 rounded-2xl bg-gold-50 px-4 py-2.5 text-sm text-navy-800 ring-1 ring-gold-200" role="status">
+                {studioSaveNotice}
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-center gap-3 px-5 pb-6 pt-2">
               {world === 'avatar' ? (
                 <>
@@ -622,7 +942,7 @@ export default function Rewards() {
                   <span className="text-sm font-medium text-navy-500">
                     {equipped['Dance Moves']
                       ? `Now showing: ${equipped['Dance Moves'].name}`
-                      : 'Unlock dance moves below to change her routine.'}
+                      : 'Unlock dance moves below to change the routine.'}
                   </span>
                 </>
               ) : (
@@ -716,6 +1036,7 @@ export default function Rewards() {
                   {categoryItems.map((item) => {
                     const unlocked = unlockedIds.has(item.id);
                     const isEquipped = loadout[category] === item.id;
+                    const isPreviewing = previewItem?.id === item.id;
                     const affordable = coins >= item.cost;
                     const rarity = RARITY_STYLES[item.rarity];
                     const swatchA = item.style?.primary ?? '#d3a13d';
@@ -723,7 +1044,9 @@ export default function Rewards() {
                     return (
                       <li
                         key={item.id}
-                        className={`card card-hover flex flex-col p-5 ring-1 ${isEquipped ? 'ring-2 ring-gold-400' : rarity.ring}`}
+                        onClick={() => previewShopItem(item)}
+                        title={`Tap to preview ${item.name} on ${world === 'avatar' ? 'your avatar' : 'your car'} — previewing is free`}
+                        className={`card card-hover flex cursor-pointer flex-col p-5 ring-1 ${isPreviewing ? 'ring-2 ring-gold-500' : isEquipped ? 'ring-2 ring-gold-400' : rarity.ring}`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span
@@ -741,6 +1064,19 @@ export default function Rewards() {
                           {item.description}
                         </p>
                         <div className="mt-4">
+                          <button
+                            type="button"
+                            aria-pressed={isPreviewing}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              previewShopItem(item);
+                            }}
+                            className="btn-ghost btn-sm mb-2 w-full"
+                          >
+                            {isPreviewing
+                              ? '👀 Previewing — tap to stop'
+                              : `👀 Preview on ${world === 'avatar' ? 'avatar' : 'car'} (free)`}
+                          </button>
                           {unlocked ? (
                             isEquipped ? (
                               <span className="pill w-full justify-center bg-gold-100 py-2 text-[13px] text-gold-800 ring-gold-300">
@@ -749,7 +1085,10 @@ export default function Rewards() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => saveLoadout({ ...loadout, [category]: item.id })}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void equipItem(item);
+                                }}
                                 className="btn-navy btn-sm w-full"
                               >
                                 Equip
@@ -759,7 +1098,10 @@ export default function Rewards() {
                             <button
                               type="button"
                               disabled={!affordable || busyItem === item.id}
-                              onClick={() => handleUnlock(item)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleUnlock(item);
+                              }}
                               className="btn-primary btn-sm w-full"
                               title={affordable ? `Unlock ${item.name}` : `Needs ${item.cost - coins} more Valor Coins`}
                             >
