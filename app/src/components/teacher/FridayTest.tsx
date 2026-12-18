@@ -26,17 +26,18 @@ import {
   checkAnswer,
   fridayTestCountForGrade,
   generatePracticeSet,
-  practiceCountForGrade,
   type PracticeQuestion,
 } from '../../lib/practice';
-import { gradeNumber, normalizeGrade } from '../../lib/teacher';
+import { gradeNumber, normalizeGrade, recommendQueue } from '../../lib/teacher';
 import { awardCoins } from '../../lib/rewards';
 import { postGrades } from '../../lib/gradebook';
 import { createRecommendation } from '../../lib/recommendations';
 import { usePortal } from '../../context/PortalContext';
 import { speak, stopSpeaking } from '../../lib/speech';
 import {
+  CORE_SUBJECTS,
   SUBJECTS,
+  subjectsForGrade,
   type PracticeSession,
   type Skill,
   type Student,
@@ -45,14 +46,22 @@ import {
 } from '../../lib/types';
 
 /* ---------------------------------------------------------------------------
-   Friday Test: a weekly test built ONLY from skills the student practiced
-   or worked on this week (practice_sessions + skill_history since Monday,
-   plus in-progress skills). Questions reuse the aligned practice generator,
-   so they only ask about content the lessons taught. No hints during the
-   test; feedback and missed-question review come at the end. Results save
-   as practice evidence and grades post to the gradebook automatically.
+   Friday Test: EVERY subject for the student's grade except Physical
+   Education and Music (Shanna, Dec 18 — Rhea's test was missing Math and
+   Reading because the old test only included subjects practiced since
+   Monday). Core subjects come first. Per subject, questions come from
+   this week's taught/practiced skills where available; a subject with no
+   practice recorded this week falls back to the student's current
+   grade-level skill for that subject, so no needed subject is ever
+   dropped. Questions reuse the aligned practice generator (taught facts
+   only). Retesting the same week is allowed: a fresh question set that
+   avoids the last attempt's prompts, posting fresh grades as a Retest.
+   No hints during the test; the student never sees correct answers.
    Mastery stays parent-only.
 --------------------------------------------------------------------------- */
+
+/** Subjects never on the Friday Test. */
+const EXCLUDED_SUBJECTS: Subject[] = ['Physical Education', 'Music'];
 
 interface TestQuestion extends PracticeQuestion {
   skillId: string;
@@ -70,6 +79,15 @@ interface WeekSkill {
 
 type Phase = 'overview' | 'test' | 'results';
 
+/** One subject's slice of the test: which skills feed it and how many questions. */
+interface SubjectPlan {
+  subject: Subject;
+  skills: Skill[];
+  /** 'week' = taught/practiced since Monday; 'current' = current grade skill fallback. */
+  source: 'week' | 'current';
+  count: number;
+}
+
 /** In-progress Friday Test snapshot (autosaved on every change). */
 interface FridaySave {
   /** Monday of the test week (yyyy-mm-dd); a save from another week is stale. */
@@ -80,6 +98,8 @@ interface FridaySave {
   selectedChoice: string | null;
   answers: string[];
   submitted: boolean;
+  /** 1 = first attempt this week, 2+ = retest. */
+  attempt?: number;
   /** Selected/sent drawings. No correctness is stored during the test. */
   currentDrawing?: SelectedDrawing;
   sentDrawings?: AnswerDrawing[];
@@ -129,6 +149,9 @@ export default function FridayTest({
   const [phase, setPhase] = useState<Phase>('overview');
   const [weekSessions, setWeekSessions] = useState<PracticeSession[]>([]);
   const [weekHistorySkillIds, setWeekHistorySkillIds] = useState<Set<string>>(new Set());
+  /** Distinct Friday Test gradebook assignment names already posted this week. */
+  const [priorAttemptNames, setPriorAttemptNames] = useState<string[]>([]);
+  const [currentAttempt, setCurrentAttempt] = useState(1);
   const [loadingWeek, setLoadingWeek] = useState(true);
   const [questions, setQuestions] = useState<TestQuestion[]>([]);
   const [qIndex, setQIndex] = useState(0);
@@ -163,7 +186,7 @@ export default function FridayTest({
     }
     setLoadingWeek(true);
     const since = monday.toISOString();
-    const [sessionsRes, historyRes] = await Promise.all([
+    const [sessionsRes, historyRes, gradesRes] = await Promise.all([
       supabase
         .from('practice_sessions')
         .select('*')
@@ -175,11 +198,23 @@ export default function FridayTest({
         .select('skill_id')
         .eq('student_id', student.id)
         .gte('created_at', since),
+      // Prior attempts this week (for the Retest label + fresh grade rows).
+      // Each attempt posts one row per subject under one assignment name.
+      supabase
+        .from('gradebook_entries')
+        .select('assignment_name')
+        .eq('student_id', student.id)
+        .like('assignment_name', `Friday Test — week of ${formatDate(monday)}%`),
     ]);
     setWeekSessions((sessionsRes.data as PracticeSession[]) ?? []);
     setWeekHistorySkillIds(
       new Set(((historyRes.data as { skill_id: string }[]) ?? []).map((r) => r.skill_id)),
     );
+    setPriorAttemptNames([
+      ...new Set(
+        ((gradesRes.data as { assignment_name: string }[]) ?? []).map((r) => r.assignment_name),
+      ),
+    ]);
     setLoadingWeek(false);
   }, [student.id, monday]);
 
@@ -203,14 +238,24 @@ export default function FridayTest({
     finishedRef.current = false;
     const save = loadAutosave<FridaySave>(autosaveKey('friday', student.id));
     if (!save) return;
+    // A saved test must cover every grade subject except PE/Music. Saves
+    // from the old week-touched-only test (missing Math/Reading/etc.) are
+    // stale — clear them so the student starts the full test instead.
+    const expectedSubjects = subjectsForGrade(
+      gradeNumber(normalizeGrade(student.grade_level)),
+    ).filter((s) => !EXCLUDED_SUBJECTS.includes(s));
+    const savedSubjects = new Set((save.questions ?? []).map((q) => q.subject));
     if (
       save.weekOf !== weekKey ||
       !Array.isArray(save.questions) ||
-      save.questions.length === 0
+      save.questions.length === 0 ||
+      expectedSubjects.some((s) => !savedSubjects.has(s)) ||
+      [...savedSubjects].some((s) => EXCLUDED_SUBJECTS.includes(s))
     ) {
       clearAutosave(autosaveKey('friday', student.id));
       return;
     }
+    setCurrentAttempt(save.attempt ?? 1);
     setSessionOwner(student.id);
     setQuestions(save.questions);
     setAnswers(save.answers);
@@ -241,12 +286,13 @@ export default function FridayTest({
       selectedChoice,
       answers,
       submitted,
+      attempt: currentAttempt,
       currentDrawing,
       sentDrawings,
     };
     setSaveStatus(saveAutosaveDetailed(autosaveKey('friday', student.id), save));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, sessionOwner, student.id, questions, qIndex, input, selectedChoice, answers, submitted, currentDrawing, sentDrawings]);
+  }, [phase, sessionOwner, student.id, questions, qIndex, input, selectedChoice, answers, submitted, currentAttempt, currentDrawing, sentDrawings]);
 
   const weekSkills: WeekSkill[] = useMemo(() => {
     const byId = new Map<string, WeekSkill>();
@@ -265,7 +311,7 @@ export default function FridayTest({
     };
     weekSessions.forEach((session) => {
       const skill = skillById.get(session.skill_id);
-      if (!skill) return;
+      if (!skill || EXCLUDED_SUBJECTS.includes(skill.subject)) return;
       const entry = ensure(skill);
       entry.sessions += 1;
       entry.bestScore =
@@ -273,7 +319,7 @@ export default function FridayTest({
     });
     weekHistorySkillIds.forEach((skillId) => {
       const skill = skillById.get(skillId);
-      if (skill) ensure(skill).levelChanged = true;
+      if (skill && !EXCLUDED_SUBJECTS.includes(skill.subject)) ensure(skill).levelChanged = true;
     });
     studentSkills
       .filter((ss) => ['Learning', 'Practicing', 'Near Mastery'].includes(ss.level))
@@ -288,73 +334,125 @@ export default function FridayTest({
     );
   }, [weekSessions, weekHistorySkillIds, studentSkills, skillById]);
 
-  const reviewSkills: WeekSkill[] = useMemo(() => {
-    if (weekSkills.length > 0) return weekSkills;
-    const inProgress = studentSkills
-      .filter((ss) => ['Learning', 'Practicing', 'Near Mastery'].includes(ss.level))
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    const recent = [...studentSkills].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    const seen = new Set<string>();
-    const list: WeekSkill[] = [];
-    [...inProgress, ...recent].forEach((ss) => {
-      const skill = skillById.get(ss.skill_id);
-      if (!skill || seen.has(skill.id)) return;
-      seen.add(skill.id);
-      list.push({ skill, sessions: 0, bestScore: null, levelChanged: false, inProgress: true });
-    });
-    return list.slice(0, 8);
-  }, [weekSkills, studentSkills, skillById]);
-
-  const testSkills = weekSkills.length > 0 ? weekSkills : reviewSkills;
-  const subjectsTouched = useMemo(
-    () => SUBJECTS.filter((subject) => testSkills.some((w) => w.skill.subject === subject)),
-    [testSkills],
-  );
-
-  /* Higher grade = longer Friday Test (K–2: ~16, 3–5: ~20, 6–8: ~30,
-     9–12: ~40 total), spread across the subjects touched this week and
-     capped per subject at the workbook count for the grade. */
-  const studentGrade = gradeNumber(normalizeGrade(student.grade_level));
+  /* ALL subjects for the student's grade except PE and Music, core first
+     (Shanna, Dec 18). The old test only included subjects practiced since
+     Monday, so Math/Reading vanished in a week they weren't practiced. */
+  const gradeBand = normalizeGrade(student.grade_level);
+  const studentGrade = gradeNumber(gradeBand);
   const completionCoins = completionCoinsForGrade(studentGrade);
-  const perSubjectCount = Math.max(
-    1,
-    Math.min(
-      practiceCountForGrade(studentGrade),
-      Math.round(fridayTestCountForGrade(studentGrade) / Math.max(subjectsTouched.length, 1)),
-    ),
-  );
+  const testSubjects = useMemo<Subject[]>(() => {
+    const forGrade = subjectsForGrade(studentGrade).filter(
+      (s) => !EXCLUDED_SUBJECTS.includes(s),
+    );
+    return [
+      ...CORE_SUBJECTS.filter((s) => forGrade.includes(s)),
+      ...forGrade.filter((s) => !CORE_SUBJECTS.includes(s)),
+    ];
+  }, [studentGrade]);
+
+  /* Higher grade = longer Friday Test (K–2: 16, 3–5: 20, 6–8: 30,
+     9–12: 40 total), spread across ALL test subjects with the remainder
+     going to the core subjects first; at least 2 questions per subject. */
+  const testPlan = useMemo<SubjectPlan[]>(() => {
+    const total = fridayTestCountForGrade(studentGrade);
+    const base = Math.max(2, Math.floor(total / Math.max(testSubjects.length, 1)));
+    let remainder = Math.max(0, total - base * testSubjects.length);
+    return testSubjects.map((subject) => {
+      const count = base + (remainder-- > 0 ? 1 : 0);
+      // 1. This week's taught/practiced skills in the subject, if any.
+      const week = weekSkills
+        .filter((w) => w.skill.subject === subject)
+        .map((w) => w.skill);
+      if (week.length > 0) {
+        return { subject, skills: week.slice(0, 3), source: 'week' as const, count };
+      }
+      // 2. Else the student's current grade-level skill(s) for the subject:
+      //    the recommendation queue (in-progress first, then next in path).
+      const queued = recommendQueue(skills, studentSkills, subject, gradeBand, 2).map(
+        (r) => r.skill,
+      );
+      if (queued.length > 0) {
+        return { subject, skills: queued, source: 'current' as const, count };
+      }
+      // 3. Last resort (e.g. everything at grade mastered): nearest-grade
+      //    skills in the subject so the subject still appears on the test.
+      const nearest = skills
+        .filter((s) => s.subject === subject && s.grade_band)
+        .sort(
+          (a, b) =>
+            Math.abs(gradeNumber(a.grade_band) - studentGrade) -
+              Math.abs(gradeNumber(b.grade_band) - studentGrade) ||
+            a.sort_order - b.sort_order,
+        )
+        .slice(0, 2);
+      return { subject, skills: nearest, source: 'current' as const, count };
+    });
+  }, [testSubjects, weekSkills, skills, studentSkills, gradeBand, studentGrade]);
+
+  const plannedSubjects = testPlan.filter((plan) => plan.skills.length > 0);
+  const missingSubjects = testPlan.filter((plan) => plan.skills.length === 0);
+  const plannedQuestionCount = plannedSubjects.reduce((sum, plan) => sum + plan.count, 0);
+  const isRetest = priorAttemptNames.length > 0;
+
+  function attemptAssignmentName(attempt: number): string {
+    const base = `Friday Test — week of ${formatDate(monday)}`;
+    if (attempt <= 1) return base;
+    return attempt === 2 ? `${base} (Retest)` : `${base} (Retest ${attempt - 1})`;
+  }
+
+  const lastPromptsKey = `valorship.friday-last-prompts.${student.id}.${weekKey}`;
 
   function buildTest() {
-    // Explicit start: replace any saved test with a fresh one.
+    // Explicit start/retest: replace any saved test with a fresh set.
+    // A retest the same week is always allowed — never locked by a
+    // prior attempt — and avoids the last attempt's prompts where the
+    // generator has enough fresh questions.
     clearAutosave(autosaveKey('friday', student.id));
     setSessionOwner(student.id);
     setRestoredSession(false);
-    const perSubject = perSubjectCount;
+    setCurrentAttempt(priorAttemptNames.length + 1);
+    let lastPrompts = new Set<string>();
+    try {
+      const raw = localStorage.getItem(lastPromptsKey);
+      if (raw) lastPrompts = new Set(JSON.parse(raw) as string[]);
+    } catch {
+      lastPrompts = new Set();
+    }
     const built: TestQuestion[] = [];
-    subjectsTouched.forEach((subject) => {
-      const subjectSkills = testSkills.filter((w) => w.skill.subject === subject);
-      const pools = subjectSkills.map((w) => ({
-        skill: w.skill,
-        questions: generatePracticeSet(w.skill, perSubject + 8),
+    const seenPrompts = new Set<string>();
+    plannedSubjects.forEach((plan) => {
+      const pools = plan.skills.map((skill) => ({
+        skill,
+        questions: generatePracticeSet(skill, plan.count + 12),
         cursor: 0,
       }));
-      const seenPrompts = new Set<string>();
       let added = 0;
-      let guard = 0;
-      while (added < perSubject && guard < 200) {
-        guard += 1;
-        const pool = pools[added % pools.length];
-        const candidate = pool.questions[pool.cursor % pool.questions.length];
-        pool.cursor += 1;
-        if (seenPrompts.has(candidate.prompt)) continue;
-        seenPrompts.add(candidate.prompt);
-        built.push({
-          ...candidate,
-          skillId: pool.skill.id,
-          skillName: pool.skill.name,
-          subject,
+      // Two passes: first avoid last attempt's prompts, then allow them
+      // only if a subject's pool runs dry — the subject always appears.
+      for (const avoidLast of [true, false]) {
+        let guard = 0;
+        while (added < plan.count && guard < 400) {
+          guard += 1;
+          const pool = pools[added % pools.length];
+          const candidate = pool.questions[pool.cursor % pool.questions.length];
+          pool.cursor += 1;
+          const key = `${candidate.prompt}|${candidate.speakText ?? ''}`;
+          if (seenPrompts.has(key)) continue;
+          if (avoidLast && lastPrompts.has(key)) continue;
+          seenPrompts.add(key);
+          built.push({
+            ...candidate,
+            skillId: pool.skill.id,
+            skillName: pool.skill.name,
+            subject: plan.subject,
+          });
+          added += 1;
+        }
+        if (added >= plan.count) break;
+        pools.forEach((pool) => {
+          pool.cursor = 0;
+          pool.questions = generatePracticeSet(pool.skill, plan.count + 12);
         });
-        added += 1;
       }
     });
     setQuestions(built);
@@ -386,15 +484,17 @@ export default function FridayTest({
   const scorePct = questions.length ? Math.round((correctCount / questions.length) * 100) : 0;
   const subjectBreakdown = useMemo(
     () =>
-      subjectsTouched.map((subject) => {
-        const rows = results.filter((r) => r.question.subject === subject);
-        return {
-          subject,
-          correct: rows.filter((r) => r.correct).length,
-          total: rows.length,
-        };
-      }),
-    [results, subjectsTouched],
+      testSubjects
+        .map((subject) => {
+          const rows = results.filter((r) => r.question.subject === subject);
+          return {
+            subject,
+            correct: rows.filter((r) => r.correct).length,
+            total: rows.length,
+          };
+        })
+        .filter((b) => b.total > 0),
+    [results, testSubjects],
   );
 
   function speakCurrent() {
@@ -436,6 +536,21 @@ export default function FridayTest({
       correct: checkAnswer(q, finalAnswers[i] ?? ''),
     }));
 
+    // Remember this attempt's prompts so a retest builds a fresh set,
+    // and record the attempt so the next one posts as a Retest.
+    const assignmentName = attemptAssignmentName(currentAttempt);
+    try {
+      localStorage.setItem(
+        lastPromptsKey,
+        JSON.stringify(questions.map((q) => `${q.prompt}|${q.speakText ?? ''}`)),
+      );
+    } catch {
+      /* storage full/blocked — retest still works, just may repeat a prompt */
+    }
+    setPriorAttemptNames((prev) =>
+      prev.includes(assignmentName) ? prev : [...prev, assignmentName],
+    );
+
     // Save evidence per skill (mastery stays parent-only).
     if (supabase) {
       const bySkill = new Map<string, { skill: Skill; total: number; correct: number }>();
@@ -475,7 +590,7 @@ export default function FridayTest({
         makeDrawingRecord({
           studentId: student.id,
           source: 'friday-test',
-          title: `Friday Test — week of ${formatDate(monday)}`,
+          title: assignmentName,
           subject: 'Friday Test',
           skillId: null,
           drawings: finalDrawings,
@@ -503,10 +618,10 @@ export default function FridayTest({
         parentId: userId,
         studentId: student.id,
         subject: b.subject,
-        assignmentName: `Friday Test — week of ${formatDate(monday)}`,
+        assignmentName,
         score: b.correct,
         pointsPossible: b.total,
-        notes: `Friday Test · AI Teacher · ${Math.round((b.correct / b.total) * 100)}% (${overallPct}% overall)`,
+        notes: `${currentAttempt > 1 ? 'Friday Test Retest' : 'Friday Test'} · AI Teacher · ${Math.round((b.correct / b.total) * 100)}% (${overallPct}% overall)`,
       })),
     );
     if (gradeErr) {
@@ -515,7 +630,7 @@ export default function FridayTest({
       );
     } else {
       setGradesPosted(
-        `Posted to gradebook: ${breakdown.map((b) => `${b.subject} ${b.correct}/${b.total}`).join(' · ')}`,
+        `Posted to gradebook${currentAttempt > 1 ? ' (Retest)' : ''}: ${breakdown.map((b) => `${b.subject} ${b.correct}/${b.total}`).join(' · ')}`,
       );
     }
 
@@ -553,7 +668,7 @@ export default function FridayTest({
         skillId: bestSkill.id,
         subject: b.subject,
         kind: 'advancement',
-        reason: `Friday Test (week of ${formatDate(monday)}): ${subjectPct}% in ${b.subject} (${b.correct}/${b.total}); strongest skill “${bestSkill.name}” (${best[1].correct}/${best[1].total}).`,
+        reason: `${assignmentName}: ${subjectPct}% in ${b.subject} (${b.correct}/${b.total}); strongest skill “${bestSkill.name}” (${best[1].correct}/${best[1].total}).`,
         scorePct: subjectPct,
       });
       if (rec.created || !rec.unavailable) sentSubjects.push(b.subject);
@@ -570,7 +685,7 @@ export default function FridayTest({
       userId,
       student.id,
       completionCoins,
-      `Friday Test completed — week of ${formatDate(monday)}`,
+      `${assignmentName} completed`,
     );
     if (award.balance !== null) {
       onCoinsAwarded(
@@ -653,8 +768,9 @@ export default function FridayTest({
               Friday Test
             </h2>
             <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-navy-100">
-              A test on what {student.first_name} learned this week — only skills practiced or
-              worked on since Monday, and only content the lessons taught.
+              Every {gradeBand} subject except Physical Education and Music — core subjects
+              first. Questions come from what {student.first_name} learned this week where
+              practiced, and from the current grade skill in any subject not practiced yet.
             </p>
           </div>
           {isFriday && (
@@ -667,71 +783,78 @@ export default function FridayTest({
         {phase === 'overview' && (
           <>
             <h3 className="font-display text-xl font-semibold text-navy-900">
-              This week’s learning
+              All subjects on this test
             </h3>
             {loadingWeek ? (
               <p className="mt-3 text-navy-600">Checking this week’s practice…</p>
-            ) : testSkills.length === 0 ? (
+            ) : plannedSubjects.length === 0 ? (
               <div className="mt-4 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
                 <p className="text-[16px] leading-relaxed text-navy-800">
-                  No practice yet this week, and no skills in progress — that’s okay! Do a lesson
-                  and workbook practice first, then come back for the Friday Test. It will be built
-                  from exactly what {student.first_name} learned.
+                  The skill catalog is still loading — give it a moment, then come back for the
+                  Friday Test.
                 </p>
               </div>
             ) : (
               <>
-                {weekSkills.length === 0 && (
-                  <p className="mt-3 rounded-2xl bg-cream-100 px-4 py-3 text-[15px] text-navy-700">
-                    No practice recorded since Monday, so this will be a{' '}
-                    <strong>review test</strong> from {student.first_name}’s in-progress and recent
-                    skills instead.
+                {isRetest && (
+                  <p className="mt-3 rounded-2xl bg-gold-50 px-4 py-3 text-[15px] text-navy-700 ring-1 ring-gold-200">
+                    {student.first_name} already took this week’s Friday Test — this will be a{' '}
+                    <strong>retest with new questions</strong> covering all subjects, and the new
+                    grades will post fresh to the gradebook as a Retest.
                   </p>
                 )}
                 <ul className="mt-4 space-y-2.5">
-                  {testSkills.map((entry) => (
+                  {testPlan.map((plan) => (
                     <li
-                      key={entry.skill.id}
+                      key={plan.subject}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-cream-50 px-4 py-3 ring-1 ring-gold-100"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-navy-900">
-                          {entry.skill.name}
+                        <span className="block font-semibold text-navy-900">
+                          {plan.subject}
+                          {CORE_SUBJECTS.includes(plan.subject) ? ' · core' : ''}
                         </span>
                         <span className="text-sm text-navy-500">
-                          {entry.skill.subject}
-                          {entry.skill.grade_band ? ` · ${entry.skill.grade_band}` : ''}
+                          {plan.skills.length > 0
+                            ? plan.skills.map((s) => s.name).join(' · ')
+                            : 'No skill in the catalog yet for this subject'}
                         </span>
                       </span>
                       <span className="flex flex-wrap gap-1.5 text-xs font-bold">
-                        {entry.sessions > 0 && (
-                          <span className="pill bg-white text-navy-700 ring-navy-100">
-                            {entry.sessions} practice{entry.sessions === 1 ? '' : 's'}
-                            {entry.bestScore !== null ? ` · best ${Math.round(entry.bestScore)}%` : ''}
-                          </span>
-                        )}
-                        {entry.levelChanged && (
-                          <span className="pill bg-gold-50 text-gold-700 ring-gold-300">
-                            Level changed
-                          </span>
-                        )}
-                        {entry.inProgress && (
-                          <span className="pill bg-sky-50 text-sky-700 ring-sky-200">In progress</span>
-                        )}
+                        <span
+                          className={`pill ring-1 ${
+                            plan.source === 'week'
+                              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                              : 'bg-sky-50 text-sky-700 ring-sky-200'
+                          }`}
+                        >
+                          {plan.source === 'week'
+                            ? 'Learned this week'
+                            : `Current ${gradeBand} skill`}
+                        </span>
+                        <span className="pill bg-white text-navy-700 ring-navy-100">
+                          {plan.count} question{plan.count === 1 ? '' : 's'}
+                        </span>
                       </span>
                     </li>
                   ))}
                 </ul>
+                {missingSubjects.length > 0 && (
+                  <p className="alert-error mt-4">
+                    No catalog skill found yet for {missingSubjects.map((m) => m.subject).join(', ')}{' '}
+                    — those subjects cannot be tested until their skills are added.
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={buildTest}
                   className="btn-primary mt-6 min-h-[60px] px-8 py-4 text-lg"
                 >
-                  Start Friday Test
+                  {isRetest ? '🔁 Retest — all subjects, new questions' : 'Start Friday Test'}
                 </button>
                 <p className="mt-3 text-sm text-navy-500">
-                  About {subjectsTouched.length * perSubjectCount} questions ·{' '}
-                  {subjectsTouched.join(', ')} · no hints during the test · review at the end ·{' '}
+                  {plannedQuestionCount} questions · {plannedSubjects.map((plan) => plan.subject).join(', ')}{' '}
+                  · Physical Education and Music are not tested · no hints during the test ·{' '}
                   {completionCoins} Valor Coins for finishing
                 </p>
               </>
@@ -1070,12 +1193,23 @@ export default function FridayTest({
             <div className="mt-7 flex flex-wrap gap-3">
               <button
                 type="button"
+                onClick={buildTest}
+                className="btn-primary min-h-[56px] px-7 py-3.5 text-base"
+              >
+                🔁 Retest — new questions, all subjects
+              </button>
+              <button
+                type="button"
                 onClick={() => setPhase('overview')}
                 className="btn-ghost min-h-[56px] px-7 py-3.5 text-base"
               >
-                Back to this week’s learning
+                Back to the subject list
               </button>
             </div>
+            <p className="mt-3 text-sm text-navy-500">
+              A retest builds a fresh set of questions and posts new grades to the gradebook as a
+              Retest — the first attempt stays on record too.
+            </p>
             <p className="mt-3 text-sm text-navy-500">
               {isStudentPortal
                 ? 'Your grades posted by themselves. Ask your parent to approve mastery when you are ready.'
