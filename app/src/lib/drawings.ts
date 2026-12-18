@@ -15,6 +15,19 @@ import type { Subject } from './types';
 
 export type DrawingSource = 'workbook' | 'multiplication' | 'friday-test';
 
+/** Typed notepad work sent with a workbook answer (all grades). */
+export interface AnswerNote {
+  kind: 'notepad';
+  questionIndex: number;
+  prompt: string;
+  givenAnswer: string;
+  correct?: boolean;
+  notepadText: string;
+  attachedAt: string;
+}
+
+export type AnswerAttachment = AnswerDrawing | AnswerNote;
+
 export interface AnswerDrawing {
   questionIndex: number;
   prompt: string;
@@ -42,6 +55,8 @@ export interface DrawingArchiveRecord {
   skillId: string | null;
   createdAt: string;
   drawings: AnswerDrawing[];
+  /** Typed notepad work sent with answers (workbook practice). */
+  notes?: AnswerNote[];
   /** True when the drawings also reached practice_sessions.answers. */
   storedInDb?: boolean;
 }
@@ -73,7 +88,7 @@ export function loadDrawingArchive(studentId: string): DrawingArchiveRecord[] {
 
 /** Keep a same-device copy of sent drawings (newest first, byte-capped). */
 export function archiveDrawings(record: DrawingArchiveRecord): void {
-  if (record.drawings.length === 0) return;
+  if (record.drawings.length === 0 && !(record.notes?.length)) return;
   const existing = loadDrawingArchive(record.studentId).filter((r) => r.id !== record.id);
   let next = [record, ...existing].slice(0, ARCHIVE_LIMIT);
   // Drop oldest records until the archive fits its byte budget.
@@ -140,10 +155,10 @@ function isMissingAnswersColumn(message: string): boolean {
  */
 export async function insertPracticeSessions(
   rows: PracticeSessionRow[],
-  answersByRow: AnswerDrawing[][],
+  answersByRow: AnswerAttachment[][],
 ): Promise<{ error: string | null; storedInDb: boolean }> {
   if (!supabase || rows.length === 0) return { error: null, storedInDb: false };
-  const hasDrawings = answersByRow.some((a) => a.length > 0);
+  const hasDrawings = answersByRow.some((a) => a.length > 0); // drawings or notepad notes
   if (hasDrawings) {
     const withAnswers = rows.map((row, i) => ({
       ...row,
@@ -173,6 +188,19 @@ export function parseAnswerDrawings(value: unknown): AnswerDrawing[] {
   );
 }
 
+/** Validate notepad entries read back from practice_sessions.answers. */
+export function parseAnswerNotes(value: unknown): AnswerNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is AnswerNote =>
+      !!item &&
+      typeof item === 'object' &&
+      (item as AnswerNote).kind === 'notepad' &&
+      typeof (item as AnswerNote).notepadText === 'string' &&
+      (item as AnswerNote).notepadText.trim().length > 0,
+  );
+}
+
 /**
  * Recent drawing records for a student: DB rows (once the column exists)
  * merged with the same-device archive, deduped by drawing image.
@@ -194,7 +222,8 @@ export async function fetchDrawingRecords(
       remote = (data as Record<string, unknown>[])
         .map((row): DrawingArchiveRecord | null => {
           const drawings = parseAnswerDrawings(row.answers);
-          if (drawings.length === 0) return null;
+          const notes = parseAnswerNotes(row.answers);
+          if (drawings.length === 0 && notes.length === 0) return null;
           const skillId = (row.skill_id as string) ?? null;
           return {
             id: String(row.id),
@@ -205,6 +234,7 @@ export async function fetchDrawingRecords(
             skillId,
             createdAt: String(row.created_at),
             drawings,
+            notes,
             storedInDb: true,
           };
         })
@@ -212,12 +242,19 @@ export async function fetchDrawingRecords(
     }
   }
   const seenImages = new Set<string>();
+  const seenNotes = new Set<string>();
   const merged: DrawingArchiveRecord[] = [];
   for (const record of [...remote, ...local]) {
     const fresh = record.drawings.filter((d) => !seenImages.has(d.drawingDataUrl));
-    if (fresh.length === 0) continue;
+    const freshNotes = (record.notes ?? []).filter(
+      (n) => !seenNotes.has(`${n.questionIndex}|${n.attachedAt}|${n.notepadText}`),
+    );
+    if (fresh.length === 0 && freshNotes.length === 0) continue;
     fresh.forEach((d) => seenImages.add(d.drawingDataUrl));
-    merged.push({ ...record, drawings: fresh });
+    freshNotes.forEach((n) =>
+      seenNotes.add(`${n.questionIndex}|${n.attachedAt}|${n.notepadText}`),
+    );
+    merged.push({ ...record, drawings: fresh, notes: freshNotes });
   }
   return merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
