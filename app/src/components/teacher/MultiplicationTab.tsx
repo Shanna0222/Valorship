@@ -53,7 +53,7 @@ interface MultiplicationSave {
   index: number;
   input: string;
   attempts: number;
-  feedback: { kind: 'correct' | 'wrong' | 'revealed'; message: string } | null;
+  feedback: { kind: 'correct' | 'wrong' | 'missed'; message: string } | null;
   streak: number;
   bestStreak: number;
   firstTryCorrect: number;
@@ -107,7 +107,7 @@ export default function MultiplicationTab({
   const [index, setIndex] = useState(0);
   const [input, setInput] = useState('');
   const [attempts, setAttempts] = useState(0);
-  const [feedback, setFeedback] = useState<{ kind: 'correct' | 'wrong' | 'revealed'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: 'correct' | 'wrong' | 'missed'; message: string } | null>(null);
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
   const [firstTryCorrect, setFirstTryCorrect] = useState(0);
@@ -135,7 +135,7 @@ export default function MultiplicationTab({
   const practicing = facts.length > 0 && !finished;
   const current = facts[index];
   const questionCompleted =
-    feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+    feedback?.kind === 'correct' || feedback?.kind === 'missed';
 
   // Restore after refresh / tab switch / student switch: reopen this
   // student's in-progress set exactly where she left off.
@@ -154,7 +154,16 @@ export default function MultiplicationTab({
     setIndex(Math.min(save.index, save.facts.length - 1));
     setInput(save.input);
     setAttempts(save.attempts);
-    setFeedback(save.feedback);
+    // Anti-cheat migration: old 'revealed' saves state the answer — scrub.
+    setFeedback(
+      save.feedback && (save.feedback.kind as string) === 'revealed'
+        ? {
+            kind: 'missed',
+            message:
+              'That one needs more practice, so we will move on. Picture the groups on the drawing board next time, and ask your parent to review it with you.',
+          }
+        : save.feedback,
+    );
     setStreak(save.streak);
     setBestStreak(save.bestStreak);
     setFirstTryCorrect(save.firstTryCorrect);
@@ -287,7 +296,7 @@ export default function MultiplicationTab({
   }
 
   function check() {
-    if (!current || feedback?.kind === 'correct' || feedback?.kind === 'revealed') return;
+    if (!current || feedback?.kind === 'correct' || feedback?.kind === 'missed') return;
     const value = Number(input.replace(/[,\s]/g, ''));
     if (input.trim() === '' || Number.isNaN(value)) return;
     const answer = current.a * current.b;
@@ -328,8 +337,8 @@ export default function MultiplicationTab({
     setAttempts(nextAttempts);
     setStreak(0);
     if (nextAttempts >= 2) {
-      const message = `Let's work through this one together: ${current.a} × ${current.b} = ${answer}. Picture ${current.a} groups of ${current.b} on the drawing board, and count the total group by group.`;
-      setFeedback({ kind: 'revealed', message });
+      const message = `Not yet — that fact needs more practice, so we will move on and come back to it. Next time, picture ${current.a} groups of ${current.b} on the drawing board and count group by group. Your parent can review this one with you.`;
+      setFeedback({ kind: 'missed', message });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
@@ -634,7 +643,7 @@ export default function MultiplicationTab({
               <div className="mt-2 h-3.5 overflow-hidden rounded-full bg-navy-50 ring-1 ring-inset ring-navy-100">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-gold-300 to-gold-500 transition-all duration-500"
-                  style={{ width: `${((index + (feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? 1 : 0)) / facts.length) * 100}%` }}
+                  style={{ width: `${((index + (feedback?.kind === 'correct' || feedback?.kind === 'missed' ? 1 : 0)) / facts.length) * 100}%` }}
                 />
               </div>
             </div>
@@ -650,7 +659,7 @@ export default function MultiplicationTab({
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    if (feedback?.kind === 'correct' || feedback?.kind === 'revealed') next();
+                    if (feedback?.kind === 'correct' || feedback?.kind === 'missed') next();
                     else check();
                   }
                 }}
@@ -658,8 +667,12 @@ export default function MultiplicationTab({
                 autoComplete="off"
                 placeholder="?"
                 aria-label={`Answer for ${current.a} times ${current.b}`}
-                disabled={feedback?.kind === 'correct' || feedback?.kind === 'revealed'}
-                className="input mt-0 min-h-[72px] w-36 rounded-3xl px-4 text-center font-display text-4xl font-bold disabled:opacity-70"
+                disabled={feedback?.kind === 'correct' || feedback?.kind === 'missed'}
+                className={`input mt-0 min-h-[72px] w-36 rounded-3xl px-4 text-center font-display text-4xl font-bold disabled:opacity-70 ${
+                  feedback?.kind === 'wrong' || feedback?.kind === 'missed'
+                    ? 'border-rose-400 bg-rose-50 text-rose-800'
+                    : ''
+                }`}
               />
             </div>
 
@@ -683,7 +696,7 @@ export default function MultiplicationTab({
                   } satisfies PracticeQuestion,
                   mode: 'multiplication',
                   attempts,
-                  completed: questionCompleted,
+                  completed: feedback?.kind === 'correct',
                 }}
               />
               {speechSupported && (
@@ -712,7 +725,7 @@ export default function MultiplicationTab({
                 className={`mt-6 rounded-3xl border px-5 py-4 text-[16px] font-medium leading-relaxed ${
                   feedback.kind === 'correct'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                    : feedback.kind === 'revealed'
+                    : feedback.kind === 'missed'
                       ? 'border-sky-200 bg-sky-50 text-sky-900'
                       : 'border-amber-200 bg-amber-50 text-amber-900'
                 }`}

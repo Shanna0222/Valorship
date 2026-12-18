@@ -899,8 +899,8 @@ export default function FridayTest({
             )}
             <p className="mt-3 text-sm text-navy-500">
               It’s a test, so no hints toward answers — but 🙋 Ask the Teacher can always explain
-              what a question is asking or what a word means. We’ll review every missed question
-              together at the end. Answers save automatically — safe to refresh.
+              what a question is asking or what a word means. At the end you’ll see which
+              questions to review with your parent. Answers save automatically — safe to refresh.
             </p>
             <button
               type="button"
@@ -978,8 +978,16 @@ export default function FridayTest({
             {results.some((r) => !r.correct) ? (
               <>
                 <h3 className="mt-7 font-display text-xl font-semibold text-navy-900">
-                  Review together — missed questions
+                  {isStudentPortal
+                    ? 'Questions to review with your parent'
+                    : 'Review together — missed questions'}
                 </h3>
+                {isStudentPortal && (
+                  <p className="mt-1.5 text-[15px] leading-relaxed text-navy-600">
+                    These are the ones to practice again. Ask your parent to go over
+                    them with you — they can see the answers in the Parent Portal.
+                  </p>
+                )}
                 <ul className="mt-3 space-y-3">
                   {results
                     .filter((r) => !r.correct)
@@ -993,15 +1001,22 @@ export default function FridayTest({
                         </p>
                         <p className="mt-2 text-[15px] text-navy-700">
                           {student.first_name} answered:{' '}
-                          <strong>{r.given || '(blank)'}</strong> · Correct answer:{' '}
-                          <strong>
-                            {r.question.answer}
-                            {r.question.unit ? ` ${r.question.unit}` : ''}
-                          </strong>
+                          <strong>{r.given || '(blank)'}</strong>
+                          {!isStudentPortal && (
+                            <>
+                              {' '}· Correct answer:{' '}
+                              <strong>
+                                {r.question.answer}
+                                {r.question.unit ? ` ${r.question.unit}` : ''}
+                              </strong>
+                            </>
+                          )}
                         </p>
-                        <p className="mt-1.5 text-[15px] leading-relaxed text-navy-600">
-                          {r.question.explanation}
-                        </p>
+                        {!isStudentPortal && (
+                          <p className="mt-1.5 text-[15px] leading-relaxed text-navy-600">
+                            {r.question.explanation}
+                          </p>
+                        )}
                       </li>
                     ))}
                 </ul>
