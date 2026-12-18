@@ -187,7 +187,7 @@ export interface Student {
   lifetime_coins: number;
   /** Parent can turn the badge system off (schema-v2; may be undefined pre-migration). */
   badges_enabled?: boolean;
-  /** How the teacher pronounces the first name, e.g. "Ray-ah" (schema-name-pronunciation.sql; may be undefined pre-migration). Display name is unchanged. */
+  /** How the teacher pronounces the first name, e.g. "Rayuh" (schema-name-pronunciation.sql; may be undefined pre-migration). Display name is unchanged. */
   name_pronunciation?: string | null;
   created_at: string;
 }

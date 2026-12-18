@@ -308,12 +308,13 @@ export function pickVoice(
    sound. Applied ONLY to spoken text (cleanForSpeech is the single choke
    point every speak() call passes through) — the name on screen, in
    grades, and everywhere else stays spelled correctly.
-   Rhea is pronounced "ray-ah" (Shanna, Dec 17); voices tend to say
-   "ree-uh". Parents can set any student's pronunciation on the Students
+   Rhea is pronounced "Rayuh" — RAY-uh, one smooth word with no
+   hyphen pause (Shanna, Dec 17); voices tend to say "ree-uh", and the
+   earlier "Ray-ah" respelling came out separated, like "ray a". Parents can set any student's pronunciation on the Students
    page. Whole-name match, so names merely containing it (Rheanna) are
-   untouched; possessives keep their 's ("Ray-ah's"). */
+   untouched; possessives keep their 's ("Rayuh's"). */
 /* Every student's parent-set pronunciation (Students page -> "How the
-   teacher pronounces the name"), plus presets like Rhea -> Ray-ah, from
+   teacher pronounces the name"), plus presets like Rhea -> Rayuh, from
    namePronunciation.ts. Read fresh on each speak() so switching students
    or editing a pronunciation takes effect immediately. */
 function escapeRegExp(value: string): string {
