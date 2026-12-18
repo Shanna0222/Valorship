@@ -8,7 +8,10 @@ import { useEffect, useRef, useState } from 'react';
    Works with mouse and touch (pointer events), no dependencies.
 --------------------------------------------------------------------------- */
 
-type Tool = 'pen' | 'eraser' | 'dot';
+type Tool = 'pen' | 'eraser' | 'dot' | 'stamp';
+const DIGITS = ['0','1','2','3','4','5','6','7','8','9'];
+const SYMBOLS = ['+','−','×','÷','=','<','>','≤','≥','(',')','.',',','%','$','°','√','π','²','³','⁄'];
+const STAMP_SIZES = [{label:'Small',value:36},{label:'Medium',value:56},{label:'Large',value:84}];
 
 const COLORS = [
   { name: 'Navy', value: '#183154' },
@@ -52,6 +55,8 @@ export default function DrawingBoard({
   const [color, setColor] = useState(COLORS[0].value);
   const [canUndo, setCanUndo] = useState(false);
   const [groupCount, setGroupCount] = useState(suggestedGroups ?? 4);
+  const [stamp, setStamp] = useState('7');
+  const [stampSize, setStampSize] = useState(56);
 
   // Keep the stamp count in sync when a new problem suggests one.
   useEffect(() => {
@@ -228,11 +233,18 @@ export default function DrawingBoard({
     ctx.stroke();
   }
 
+  function stampSymbol(x:number,y:number){
+    const ctx=canvasRef.current?.getContext('2d'); if(!ctx) return;
+    ctx.globalCompositeOperation='source-over'; ctx.fillStyle=color; ctx.strokeStyle=color;
+    if(stamp==='⁄'){ ctx.lineWidth=Math.max(4,stampSize/12); ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(x-stampSize*0.7,y); ctx.lineTo(x+stampSize*0.7,y); ctx.stroke(); return; }
+    ctx.font=`bold ${stampSize}px "Public Sans", sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(stamp,x,y);
+  }
   function handlePointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
     event.preventDefault();
     canvasRef.current?.setPointerCapture(event.pointerId);
     snapshot();
     const point = pointFromEvent(event);
+    if (tool === 'stamp') { stampSymbol(point.x, point.y); drawingRef.current=false; publishIfSelected(); return; }
     if (tool === 'dot') {
       stampDot(point.x, point.y);
       drawingRef.current = false;
@@ -302,6 +314,7 @@ export default function DrawingBoard({
         {toolButton('pen', '✏️ Pen')}
         {toolButton('dot', '● Dot stamp')}
         {toolButton('eraser', 'Eraser')}
+        {toolButton('stamp', `🔢 Numbers & symbols: ${stamp}`)}
         <span className="mx-1 hidden h-6 w-px bg-navy-100 sm:block" aria-hidden="true" />
         <span className="flex items-center gap-1.5" role="group" aria-label="Pen color">
           {COLORS.map((c) => (
@@ -341,6 +354,20 @@ export default function DrawingBoard({
         </span>
       </div>
 
+      {tool==='stamp' && (
+      <div className="mt-3.5 rounded-2xl border border-navy-100 bg-white px-4 py-3">
+        <p className="text-sm font-bold text-navy-800">Pick a number or symbol, then tap the board to stamp it.</p>
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Numbers">
+          {DIGITS.map(d=>(<button key={d} type="button" aria-pressed={stamp===d} onClick={()=>setStamp(d)} className={`min-h-[48px] min-w-[48px] rounded-xl border text-2xl font-extrabold ${stamp===d?'border-gold-500 bg-gold-400 text-navy-950':'border-navy-200 bg-cream-50 text-navy-800'}`}>{d}</button>))}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Math symbols">
+          {SYMBOLS.map(d=>(<button key={d} type="button" aria-label={d==='⁄'?'Fraction bar':d} aria-pressed={stamp===d} onClick={()=>setStamp(d)} className={`min-h-[48px] min-w-[48px] rounded-xl border text-2xl font-extrabold ${stamp===d?'border-gold-500 bg-gold-400 text-navy-950':'border-navy-200 bg-cream-50 text-navy-800'}`}>{d==='⁄'?'—':d}</button>))}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5"><span className="text-sm font-bold text-navy-700">Size:</span>
+          {STAMP_SIZES.map(z=>(<button key={z.value} type="button" aria-pressed={stampSize===z.value} onClick={()=>setStampSize(z.value)} className={`chip-filter min-h-[40px] px-3 ${stampSize===z.value?'bg-navy-900 text-white':'border border-navy-200 bg-white text-navy-700'}`}>{z.label}</button>))}
+          <span className="text-[13px] text-navy-600">Stamps use your pen color. Undo removes the last stamp.</span>
+        </div>
+      </div>)}
       <div className="mt-3.5 flex flex-wrap items-center gap-2.5 rounded-2xl border border-gold-200 bg-gold-50 px-4 py-3">
         <span className="text-sm font-bold text-gold-800">Draw the groups:</span>
         <label className="flex items-center gap-2 text-sm font-semibold text-navy-700">
