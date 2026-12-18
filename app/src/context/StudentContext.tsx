@@ -10,6 +10,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from './AuthContext';
 import type { Student } from '../lib/types';
+import { syncNamePronunciations } from '../lib/namePronunciation';
 
 interface StudentContextValue {
   students: Student[];
@@ -50,7 +51,10 @@ export function StudentProvider({ children }: { children: ReactNode }) {
       .order('created_at');
     if (err) setError(err.message);
     else setError(null);
-    setStudents((data as Student[]) ?? []);
+    const rows = (data as Student[]) ?? [];
+    // Teacher says each student's name their way, on every device.
+    syncNamePronunciations(rows);
+    setStudents(rows);
     setLoading(false);
   }, [user]);
 
