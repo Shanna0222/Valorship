@@ -55,9 +55,23 @@ export function practiceCountForSkill(skill: Skill): number {
   return practiceCountForGrade(gradeNumber(skill.grade_band));
 }
 
-/** Friday Test total target across subjects: double the workbook count. */
-export function fridayTestCountForGrade(grade: number): number {
-  return practiceCountForGrade(grade) * 2;
+/**
+ * Friday Test questions PER SUBJECT (Shanna, Dec 18: "10 questions on all
+ * important subject and for older kids more questions"). Important
+ * subjects (Math, Reading / Language Arts, Science, Social Studies, plus
+ * Spelling in elementary) get the full count; every other tested subject
+ * gets fewer. PE and Music are never tested.
+ *   K–5: important 10 each, others 5 each
+ *   6–8: important 15 each, others 8 each
+ *   9–12: important 20 each, others 10 each
+ */
+export function fridayTestSubjectCountsForGrade(grade: number): {
+  important: number;
+  other: number;
+} {
+  if (grade <= 5) return { important: 10, other: 5 };
+  if (grade <= 8) return { important: 15, other: 8 };
+  return { important: 20, other: 10 };
 }
 
 /* Small random helpers ----------------------------------------------------- */
