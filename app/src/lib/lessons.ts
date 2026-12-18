@@ -29,6 +29,7 @@ export type LessonVisualSpec =
   | { kind: 'diagram'; title: string; items: { label: string; note: string }[]; caption: string }
   | { kind: 'map'; caption: string }
   | { kind: 'cycle'; title: string; stages: { label: string; icon: string }[]; caption: string }
+  | { kind: 'plantGrowth'; caption: string }
   | { kind: 'foodChain'; caption: string }
   | { kind: 'storyMap'; caption: string }
   | { kind: 'keyboard'; caption: string }
@@ -1210,7 +1211,7 @@ function scienceLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Life cycle stages',
-      visual: { kind: 'cycle', title: '🦋 Butterfly Life Cycle', stages: [{label:'Egg',icon:'🥚'},{label:'Caterpillar',icon:'🐛'},{label:'Chrysalis',icon:'🛖'},{label:'Butterfly',icon:'🦋'}], caption: '👀 Look at the picture: egg → caterpillar → chrysalis → butterfly, then the butterfly lays eggs and the cycle repeats.' },
+      visual: { kind: 'plantGrowth', caption: '👀 Watch the animation: seed → sprout → young plant → flower → new seeds. Pause it or tap a stage to look closely. The new seeds can grow, and the cycle begins again.' },
       guided: [
         { prompt: 'Which stage comes first in a plant life cycle: sprout or seed?', hint: 'Life starts small and grows.', answer: 'seed', explanation: 'The seed comes first, then it sprouts.' },
         { prompt: 'A caterpillar changing into a butterfly is called what?', hint: 'It is a big change in body form.', answer: 'metamorphosis', explanation: 'Metamorphosis is the big body-form change in the life cycle.' },
