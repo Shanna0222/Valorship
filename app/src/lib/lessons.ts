@@ -3286,6 +3286,147 @@ function fallbackLesson(c: Ctx): LessonDraft {
   });
 }
 
+/**
+ * Secondary core lesson (Grades 6–12, Dec 18 fix). The elementary topic
+ * branches (grammar trains, natural-resource rocks, mystery-box algebra)
+ * made a Grade 12 student's curriculum read like Grade 3 work even though
+ * the queue had picked the right Grade 12 skill. Secondary lessons are
+ * built from the skill's own objective/mastery/domain at grade level:
+ * analysis, evidence, modeling, and interpretation — never kid branches.
+ */
+function secondaryLesson(c: Ctx): LessonDraft {
+  const { skill } = c;
+  const objective = (skill.teaching_objective ?? skill.description ?? skill.name).trim().replace(/\.$/, '');
+  const mastery = (skill.mastery_requirement ?? `Demonstrate ${lowerFirst(skill.name)} with evidence`).trim().replace(/\.$/, '');
+  const domain = skill.domain ?? skill.subject;
+  const parts = objective
+    .split(/;\s*|,\s+and\s+|\s+and then\s+/i)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 3);
+  const method: Record<string, string[]> = {
+    Math: [
+      'Define every variable, quantity, and condition before calculating; state what the answer must represent, including units.',
+      'Choose a model or method that fits the structure of the problem, and justify why it fits before using it.',
+      'Carry out the procedure accurately, showing each transformation so an error can be located.',
+      'Interpret the result in context and check it against the conditions — a correct number with a wrong interpretation is not mastery.',
+    ],
+    'Reading / Language Arts': [
+      'State a defensible claim in your own words; a summary is not an analysis.',
+      'Select the strongest textual evidence — quote or paraphrase precisely and cite where it appears.',
+      'Explain how the evidence proves the claim (the reasoning link), including word choice, structure, and context.',
+      'Address complexity: an alternative reading, counterargument, or limitation, and why your reading still holds.',
+    ],
+    Science: [
+      'Identify the phenomenon and the variables or system components involved, and how they interact.',
+      'Use a model or mechanism to explain cause and effect — naming parts is not explaining a system.',
+      'Support the explanation with observations or data, and note what evidence would change your conclusion.',
+      'Evaluate limitations, uncertainty, and real-world implications of the model.',
+    ],
+    'Social Studies': [
+      'Place the topic in context: time, place, institutions, and the people affected.',
+      'Trace causation with evidence — distinguish correlation, contributing factors, and primary causes.',
+      'Compare perspectives or systems and weigh costs, benefits, and trade-offs for different groups.',
+      'Defend a conclusion or policy with cited evidence and an answer to the strongest counterargument.',
+    ],
+  };
+  const steps = method[skill.subject] ?? method['Social Studies'];
+  const glossaryFacts: LessonFact[] = CONCEPT_GLOSSARY.filter(([term]) =>
+    hasWords(`${skill.name} ${objective}`.toLowerCase(), term),
+  )
+    .slice(0, 5)
+    .map(([term, definition, example, nonExample]) => ({ term, definition, example, nonExample }));
+  const facts: LessonFact[] = [
+    {
+      term: skill.name,
+      definition: objective,
+      example: `Mastery evidence: ${mastery}`,
+      nonExample: 'Recalling a definition without applying it to evidence, a model, or a new situation',
+    },
+    {
+      term: domain,
+      definition: `The Grade ${c.grade} ${skill.subject} field this skill belongs to: ${objective}`,
+      example: skill.name,
+      nonExample: 'Elementary review material below grade level',
+    },
+    ...glossaryFacts,
+    {
+      term: 'mastery evidence',
+      definition: mastery,
+      example: 'Work that meets the stated accuracy, evidence, and explanation standard',
+      nonExample: 'A finished worksheet with unsupported answers',
+    },
+  ];
+  return {
+    hook: `${c.name}, this is Grade ${c.grade} ${skill.subject} (${domain}): ${skill.name}. Your goal is to ${lowerFirst(objective)}. Work at the level the objective states — analysis, evidence, and justification, not recall alone.`,
+    vocabulary: facts.slice(0, 6).map((f) => ({ word: f.term, definition: f.definition })),
+    facts,
+    strategyName: `Grade ${c.grade} method: ${domain}`,
+    teachSteps: [
+      `Objective in full: ${objective}.`,
+      ...(parts.length > 1 ? parts.map((part, i) => `Component ${i + 1}: ${part}. You must be able to do this part independently, not just recognize it.`) : []),
+      ...steps,
+      `Mastery standard: ${mastery}. Your parent decides mastery from that evidence — grades alone never advance you.`,
+    ],
+    workedExamples: [
+      {
+        title: 'Worked model — how an expert approaches this skill',
+        problem: `Task: ${objective}.`,
+        steps: [
+          `First, restate the task precisely and identify what counts as evidence: ${mastery}.`,
+          steps[0],
+          steps[1],
+          steps[2],
+          steps[3],
+        ],
+        answer: `A complete response meets this standard: ${mastery}.`,
+      },
+      {
+        title: 'Worked model — checking quality before submitting',
+        problem: 'How do you know a response is Grade-level work rather than surface recall?',
+        steps: [
+          'It answers the exact objective, including every component named in it.',
+          'Every claim or result is supported by evidence, a model, or a shown procedure.',
+          'It interprets or justifies the result instead of stopping at an answer.',
+          'It acknowledges complexity, limits, or an alternative where the objective requires it.',
+        ],
+        answer: 'Evidence + reasoning + interpretation, meeting the mastery standard above.',
+      },
+    ],
+    visual: {
+      kind: 'diagram',
+      title: `${skill.name} — Grade ${c.grade} roadmap`,
+      items: [
+        { label: 'Objective', note: objective },
+        { label: 'Method', note: steps[1] },
+        { label: 'Evidence', note: mastery },
+        { label: 'Check', note: steps[3] },
+      ],
+      caption: 'Follow the roadmap: objective → method → evidence → check.',
+    },
+    guided: [
+      {
+        prompt: `In your own words, what must you be able to do in "${skill.name}", and what evidence will prove it?`,
+        hint: 'Use the objective and the mastery standard — both are stated in this lesson.',
+        answer: `${objective}. Evidence: ${mastery}.`,
+        explanation: 'Naming the objective and its evidence standard is the first step of Grade-level work.',
+      },
+      {
+        prompt: 'Which step of the method will you apply first, and why does it fit this task?',
+        hint: steps[0],
+        answer: steps[0],
+        explanation: 'Method choice must be justified by the structure of the task, not by habit.',
+      },
+    ],
+    mistakes: [
+      { mistake: 'Stopping at recall — definitions or a bare answer with no evidence or interpretation.', fix: 'Add the reasoning link: how the evidence/model proves the conclusion.' },
+      { mistake: 'Answering only part of a multi-component objective.', fix: 'Check each component of the objective off before submitting.' },
+      { mistake: 'Ignoring conditions, units, context, or counterarguments.', fix: 'Re-read the task conditions and address the strongest complication.' },
+    ],
+    parentTip: `Grade ${c.grade} work: judge the evidence against the mastery standard (${mastery}). Ask for the reasoning out loud before approving mastery.`,
+    sayItBack: `${c.name}, explain "${skill.name}" like an expert: the objective, your method, your evidence, and how you checked it.`,
+  };
+}
+
 /** Generate the full structured lesson for a skill and student. */
 export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
   const rng = seededRng(`${skill.skill_code ?? skill.id}:${skill.name}`);
@@ -3303,6 +3444,13 @@ export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
   const course = courseSkillByCode(skill.skill_code);
   if (course) {
     draft = course.subject === 'Physical Education' ? peYoungLesson(c, course) : courseLesson(c, course);
+  } else if (
+    c.grade >= 6 &&
+    ['Math', 'Reading / Language Arts', 'Science', 'Social Studies'].includes(skill.subject)
+  ) {
+    // Grades 6–12 core: grade-level lesson from the skill's own objective.
+    // Elementary topic branches must never serve secondary students.
+    draft = secondaryLesson(c);
   } else switch (skill.subject) {
     case 'Math':
       draft = mathLesson(c);

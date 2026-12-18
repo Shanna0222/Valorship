@@ -659,10 +659,217 @@ function mathWordProblem(grade: number): PracticeQuestion {
   return mathAddSub(grade);
 }
 
+/**
+ * Grades 9–12 math practice (Dec 18 fix). The old routing sent Grade 12
+ * statistics students to rectangle area, angle kinds, and mean-of-four —
+ * elementary generators with no grade floor. Secondary math draws only
+ * from algebra/functions/geometry-trig/statistics-probability at level.
+ */
+function mathAdvanced(skill: Skill): PracticeQuestion {
+  const text = `${skill.name} ${skill.teaching_objective ?? ''} ${skill.domain ?? ''}`.toLowerCase();
+  const has = (...words: string[]) => hasWords(text, ...words);
+  const gens: Array<() => PracticeQuestion> = [];
+
+  const sampling = () => choiceQ(
+    'A survey about school lunch quality is given only to students in the cooking club. What is the main statistical problem?',
+    'Selection bias — the sample does not represent all students',
+    ['The sample is a census', 'Random sampling was used', 'The question is an experiment'],
+    'Who had a chance to be selected, and who did not?',
+    'Cooking-club members are not representative of the whole school, so results cannot generalize — selection bias.',
+  );
+  const conditional = () => {
+    const a = pick([20, 25, 40, 50]); const b = pick([10, 20, 25]);
+    return numberQ(
+      `In a class, ${a}% of students play a sport. Of those, ${b}% also play an instrument. What percent of all students do both?`,
+      (a * b) / 100,
+      'Multiply the conditional percents: P(A and B) = P(A) × P(B|A).',
+      `${a}% × ${b}% = ${(a * b) / 100}% of all students.`,
+      { unit: '%' },
+    );
+  };
+  const binomial = () => {
+    const n = pick([10, 20, 40]); const p = pick([10, 20, 25, 50]);
+    return numberQ(
+      `A process succeeds with probability ${p}% on each of ${n} independent trials. What is the expected number of successes?`,
+      (n * p) / 100,
+      'Expected value for a binomial count is n × p.',
+      `${n} × ${p}% = ${(n * p) / 100} expected successes.`,
+    );
+  };
+  const normal = () => choiceQ(
+    'Scores are approximately normal with mean 70 and standard deviation 10. About what percent of scores fall between 60 and 80?',
+    'About 68%',
+    ['About 50%', 'About 95%', 'About 99.7%'],
+    '60 and 80 are one standard deviation below and above the mean.',
+    'The empirical rule: about 68% lies within 1 standard deviation of the mean.',
+  );
+  const inference = () => {
+    const est = pick([42, 55, 63]); const margin = pick([3, 4, 5]);
+    return choiceQ(
+      `A poll estimates support at ${est}% with a margin of error of ±${margin} percentage points. Which interval is the confidence interval?`,
+      `${est - margin}% to ${est + margin}%`,
+      [`${est}% to ${est + margin}%`, `${est - margin}% to ${est}%`, `${margin}% to ${est}%`],
+      'Add and subtract the margin of error from the estimate.',
+      `${est}% ± ${margin}% gives ${est - margin}% to ${est + margin}%.`,
+    );
+  };
+  const functions = () => {
+    const a = randInt(2, 6); const b = randInt(1, 9); const x = randInt(2, 8);
+    return numberQ(
+      `If f(x) = ${a}x + ${b} and g(x) = x², what is g(f(${x}))?`,
+      (a * x + b) ** 2,
+      `Evaluate inside out: first f(${x}), then square the result.`,
+      `f(${x}) = ${a * x + b}, so g(f(${x})) = ${a * x + b}² = ${(a * x + b) ** 2}.`,
+    );
+  };
+  const quadratic = () => {
+    const r1 = randInt(2, 9); const r2 = randInt(2, 9);
+    return choiceQ(
+      `What are the solutions of x² − ${r1 + r2}x + ${r1 * r2} = 0?`,
+      `x = ${r1} or x = ${r2}`,
+      [`x = −${r1} or x = −${r2}`, `x = ${r1 + r2} or x = ${r1 * r2}`, 'No real solutions'],
+      `Factor: find two numbers that multiply to ${r1 * r2} and add to ${r1 + r2}.`,
+      `x² − ${r1 + r2}x + ${r1 * r2} = (x − ${r1})(x − ${r2}), so x = ${r1} or x = ${r2}.`,
+    );
+  };
+  const exponents = () => {
+    const base = pick([2, 3, 5]); const e = randInt(2, 5);
+    return numberQ(
+      `Solve for x: ${base}^x = ${base ** e}`,
+      e,
+      'Write both sides with the same base, then equate exponents.',
+      `${base}^x = ${base}^${e}, so x = ${e}.`,
+    );
+  };
+  const sequences = () => {
+    const a = randInt(2, 6); const r = pick([2, 3]);
+    return numberQ(
+      `A geometric sequence starts ${a}, ${a * r}, ${a * r * r}, … What is the 5th term?`,
+      a * r ** 4,
+      `Each term multiplies by ${r}; the 5th term is ${a} × ${r}^4.`,
+      `${a} × ${r}^4 = ${a * r ** 4}.`,
+    );
+  };
+  const systems = () => {
+    const x = randInt(2, 9); const y = randInt(2, 9);
+    return numberQ(
+      `Solve the system: x + y = ${x + y} and x − y = ${x - y}. What is x?`,
+      x,
+      'Add the equations to eliminate y.',
+      `Adding gives 2x = ${2 * x}, so x = ${x} (and y = ${y}).`,
+    );
+  };
+  const trig = () => choiceQ(
+    'In a right triangle, the side opposite a 30° angle is 5 units and the hypotenuse is 10 units. What is sin(30°)?',
+    '0.5',
+    ['2', '√3 ÷ 2', '5'],
+    'Sine = opposite ÷ hypotenuse.',
+    'sin(30°) = 5 ÷ 10 = 0.5.',
+  );
+  const rate = () => {
+    const t1 = randInt(1, 4); const t2 = t1 + pick([2, 4, 5]);
+    const v1 = randInt(10, 40); const rateV = pick([3, 4, 5, 6]);
+    const v2 = v1 + rateV * (t2 - t1);
+    return numberQ(
+      `A quantity is ${v1} at t = ${t1} and ${v2} at t = ${t2}. What is its average rate of change over that interval?`,
+      rateV,
+      'Average rate = change in value ÷ change in time.',
+      `(${v2} − ${v1}) ÷ (${t2} − ${t1}) = ${rateV} per unit time.`,
+    );
+  };
+  const vectors = () => {
+    const a = pick([3, 6, 5]); const b = pick([4, 8, 12]);
+    const mag = Math.round(Math.hypot(a, b));
+    return numberQ(
+      `What is the magnitude of the vector ⟨${a}, ${b}⟩?`,
+      mag,
+      'Magnitude = √(a² + b²) by the Pythagorean theorem.',
+      `√(${a}² + ${b}²) = √${a * a + b * b} = ${mag}.`,
+    );
+  };
+  const modeling = () => choiceQ(
+    'A model predicts a town population will keep doubling every 10 years forever. What is the strongest critique?',
+    'Unbounded exponential growth ignores carrying capacity and changing conditions',
+    ['The model uses numbers', 'Doubling is always linear', 'Population cannot be modeled'],
+    'What real-world limit does the model leave out?',
+    'Real populations face resource limits; an unchecked exponential model eventually becomes unrealistic.',
+  );
+
+  if (has('sampling', 'survey', 'bias', 'experiment', 'statistical question')) gens.push(sampling, inference, conditional);
+  if (has('distribution', 'center', 'spread', 'outlier', 'normal', 'binomial', 'percentile')) gens.push(normal, binomial, inference);
+  if (has('probability', 'conditional', 'independence', 'counting')) gens.push(conditional, binomial, sampling);
+  if (has('inference', 'confidence', 'significance')) gens.push(inference, sampling, normal);
+  if (has('limit', 'rate of change', 'calculus')) gens.push(rate, functions, sequences);
+  if (has('vector', 'matrix', 'matrices')) gens.push(vectors, systems, functions);
+  if (has('modeling', 'model', 'capstone')) gens.push(modeling, rate, functions);
+  if (has('quadratic', 'factoring', 'polynomial')) gens.push(quadratic, functions, exponents);
+  if (has('exponent', 'logarithm', 'radical')) gens.push(exponents, sequences, functions);
+  if (has('function', 'linear', 'slope', 'graphing')) gens.push(functions, systems, rate);
+  if (has('system', 'equation', 'inequality', 'absolute value')) gens.push(systems, quadratic, functions);
+  if (has('trigonometry', 'triangle', 'circle', 'geometry', 'proof', 'congruence', 'similarity')) gens.push(trig, vectors, quadratic);
+  if (has('sequence', 'series')) gens.push(sequences, exponents, functions);
+  if (gens.length === 0) gens.push(functions, quadratic, conditional, systems, exponents, rate);
+  return pick(gens)();
+}
+
+/** Grades 6–8 geometry/statistics at level (no angle-kind/rectangle drills). */
+function mathMiddle(skill: Skill): PracticeQuestion {
+  const text = `${skill.name} ${skill.teaching_objective ?? ''}`.toLowerCase();
+  const gens: Array<() => PracticeQuestion> = [];
+  if (hasWords(text, 'pythagorean', 'triangle', 'angle', 'geometry', 'congruence', 'similarity', 'transformation')) {
+    gens.push(() => {
+      const a = pick([6, 9, 5, 8]); const b = pick([8, 12, 12, 15]);
+      const c = Math.round(Math.hypot(a, b));
+      return numberQ(`A right triangle has legs ${a} and ${b}. What is the hypotenuse?`, c,
+        'Use a² + b² = c².', `${a}² + ${b}² = ${a * a + b * b}, so c = ${c}.`);
+    });
+    gens.push(() => {
+      const ang = pick([35, 48, 67, 112, 135]);
+      return numberQ(`Two angles are supplementary. One measures ${ang}°. What is the other?`, 180 - ang,
+        'Supplementary angles sum to 180°.', `180 − ${ang} = ${180 - ang}°.`, { unit: 'degrees' });
+    });
+  }
+  if (hasWords(text, 'area', 'volume', 'surface', 'circle', 'prism', 'cylinder', 'cone', 'sphere')) {
+    gens.push(() => {
+      const r = pick([3, 5, 7, 10]);
+      return numberQ(`A circle has radius ${r}. Using π ≈ 3.14, what is its area?`, Math.round(3.14 * r * r * 100) / 100,
+        'Area = π × r².', `3.14 × ${r}² = ${Math.round(3.14 * r * r * 100) / 100} square units.`, { unit: 'square units', tolerance: 0.5 });
+    });
+    gens.push(() => {
+      const l = randInt(4, 12); const w = randInt(3, 9); const h = randInt(2, 8);
+      return numberQ(`A rectangular prism is ${l} × ${w} × ${h}. What is its volume?`, l * w * h,
+        'Volume = length × width × height.', `${l} × ${w} × ${h} = ${l * w * h} cubic units.`, { unit: 'cubic units' });
+    });
+  }
+  if (hasWords(text, 'probability', 'sampling', 'statistical', 'data', 'variability', 'inference', 'population')) {
+    gens.push(() => choiceQ(
+      'A survey about favorite sports is given only to the football team. Why can the results not describe the whole school?',
+      'The sample is biased — it does not represent all students',
+      ['The sample is random', 'It is a census', 'Football players cannot answer surveys'],
+      'Who was left out of the sample?',
+      'Only football players were surveyed, so the sample is biased and cannot generalize to the school.',
+    ));
+    gens.push(() => {
+      const nums = [randInt(10, 30), randInt(10, 30), randInt(10, 30), randInt(10, 30)];
+      const sum = nums.reduce((s, n) => s + n, 0);
+      const adj = [...nums]; adj[3] += (4 - (sum % 4)) % 4;
+      const mean = adj.reduce((s, n) => s + n, 0) / 4;
+      return numberQ(`A data set is ${adj.join(', ')}. What is its mean, and would an outlier of 200 raise or lower it? Type the mean.`, mean,
+        'Mean = sum ÷ count. An outlier far above the data pulls the mean up.',
+        `Mean = ${mean}. Adding 200 would raise the mean because it is far above the other values.`);
+    });
+  }
+  if (gens.length === 0) gens.push(() => mathAlgebra(8));
+  return pick(gens)();
+}
+
 function mathQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.teaching_objective ?? ''}`.toLowerCase();
   const has = (...words: string[]) => hasWords(text, ...words);
 
+  // Secondary students never get elementary generators (Dec 18 fix).
+  if (grade >= 9) return mathAdvanced(skill);
+  if (grade >= 6 && has('geometry', 'area', 'volume', 'angle', 'circle', 'triangle', 'surface', 'pythagorean', 'congruence', 'similarity', 'transformation', 'probability', 'sampling', 'statistical', 'variability', 'inference', 'data', 'scatter', 'coordinate', 'bivariate')) return mathMiddle(skill);
   if (has('word problem')) return mathWordProblem(grade);
   if (has('division', 'divide', 'equal sharing', 'quotient')) return mathDivide(grade);
   if (has('multiplication', 'multiply', 'equal groups', 'array', 'product')) return mathMultiply(grade);
@@ -684,8 +891,9 @@ function mathQuestion(skill: Skill, grade: number): PracticeQuestion {
   // Grade-appropriate mix for anything else.
   if (grade <= 1) return pick([mathCounting, (g: number) => mathAddSub(g)])(grade);
   if (grade <= 3) return pick([mathAddSub, mathMultiply, mathDivide, mathPlaceValue])(grade);
-  if (grade <= 6) return pick([mathMultiply, mathDivide, mathFraction, mathDecimal, mathGeometry])(grade);
-  return pick([mathAlgebra, mathRatioPercent, mathStats, mathGeometry])(grade);
+  if (grade <= 5) return pick([mathMultiply, mathDivide, mathFraction, mathDecimal, mathGeometry])(grade);
+  if (grade === 6) return pick([() => mathFraction(grade), () => mathDecimal(grade), () => mathRatioPercent(), () => mathMiddle(skill), () => mathAlgebra(grade)])();
+  return pick([() => mathAlgebra(grade), () => mathRatioPercent(), () => mathMiddle(skill)])();
 }
 
 /* ===========================================================================
@@ -1406,7 +1614,7 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
   } else if (skill.subject !== 'Math') {
     // Content subjects: questions come only from the lesson's taught facts.
     const text = `${skill.name} ${skill.domain ?? ''}`.toLowerCase();
-    if (skill.subject === 'Social Studies' && /(map|compass|direction|symbol|geography)/.test(text) && !text.includes('landform')) {
+    if (grade <= 5 && skill.subject === 'Social Studies' && /(map|compass|direction|symbol|geography)/.test(text) && !text.includes('landform')) {
       // Picture-first: half the set is read off the taught map itself.
       questions.push(...mapPictureQuestions());
       questions.push(...taughtFactsSet(skill, count));

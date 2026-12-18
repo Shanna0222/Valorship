@@ -19,6 +19,10 @@ export function normalizeGrade(gradeLevel: string | null | undefined): GradeBand
   if (!gradeLevel) return 'Kindergarten';
   const text = gradeLevel.trim().toLowerCase();
   if (text.startsWith('k')) return 'Kindergarten';
+  if (/\bfreshman\b/.test(text)) return 'Grade 9';
+  if (/\bsophomore\b/.test(text)) return 'Grade 10';
+  if (/\bjunior\b/.test(text)) return 'Grade 11';
+  if (/\bsenior\b/.test(text)) return 'Grade 12';
   const match = text.match(/\d{1,2}/);
   if (match) {
     const n = Number(match[0]);
@@ -56,8 +60,11 @@ function bySortOrder(a: Skill, b: Skill): number {
  *  2. Not-yet-introduced skills whose prerequisite is Mastered (or that
  *     have no prerequisite) — the chain says the student is ready.
  *  3. Any other not-yet-introduced skill at grade, in catalog order.
- * If the grade band runs dry, earlier grades fill in (review), then later
- * grades (stretch), so the queue is never empty while skills remain.
+ * Earlier/later grades are used ONLY when the student's own grade band
+ * has nothing left to recommend (all mastered/excluded) — never to pad
+ * a short queue. A Grade 12 student must never see Grade 3 work in
+ * Today's Lessons or Up Next just because an elective has one skill
+ * at grade (Dec 18 bug).
  */
 export function recommendQueue(
   skills: Skill[],
@@ -138,8 +145,8 @@ export function recommendQueue(
   };
 
   addFrom(atGrade, gradeBand);
-  if (queue.length < count) addFrom(earlier, 'review');
-  if (queue.length < count) addFrom(later, 'stretch');
+  if (queue.length === 0) addFrom(earlier, 'review');
+  if (queue.length === 0) addFrom(later, 'stretch');
 
   return queue;
 }
