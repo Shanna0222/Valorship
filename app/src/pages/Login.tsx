@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SetupNotice from '../components/SetupNotice';
+import { VALORSHIP_CONTACT_EMAIL, VALORSHIP_CONTACT_MAILTO } from '../lib/contact';
 import { IconArrowRight, IconBook, IconCalendar, IconCheck, IconSkills, ShieldMark, Wordmark } from '../components/ui';
 
 const FEATURES = [
@@ -189,6 +190,11 @@ export default function Login() {
             Your family's records stay private to your account.
             <br />
             Valorship assists — parents decide.
+            <br />
+            Questions?{' '}
+            <a href={VALORSHIP_CONTACT_MAILTO} className="font-bold text-navy-700 underline decoration-gold-400 decoration-2 underline-offset-2">
+              Contact us: {VALORSHIP_CONTACT_EMAIL}
+            </a>
           </p>
         </div>
       </section>
