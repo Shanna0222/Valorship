@@ -625,7 +625,7 @@ function WordTilesVisual({ words }: { words: string[] }) {
     <div className="w-full max-w-2xl" role="img" aria-label={`Word tiles: ${words.join(', ')}`}>
       <p className="mb-3 text-center font-display text-xl font-bold text-navy-900">🔤 Build each word with tiles</p>
       <div className="flex flex-wrap justify-center gap-x-6 gap-y-3">
-        {words.slice(0, 8).map(w => (
+        {words.map(w => (
           <span key={w} className="flex gap-1">
             {w.split('').map((ch, i) => (
               <span key={i} className="flex h-11 w-10 items-center justify-center rounded-lg bg-gold-100 font-display text-xl font-bold lowercase text-navy-900 ring-2 ring-gold-400">{ch}</span>
@@ -637,6 +637,36 @@ function WordTilesVisual({ words }: { words: string[] }) {
   );
 }
 
+
+function FullSetVisual({ title, groups }: { title: string; groups: { title: string; items: { label: string; note: string; swatch?: string; icon?: string }[] }[] }) {
+  return (
+    <div className="w-full max-w-2xl">
+      <p className="mb-4 text-center font-display text-xl font-semibold text-navy-900">{title}</p>
+      {groups.map((group) => (
+        <div key={group.title} className="mb-5">
+          <p className="mb-2 text-center text-[15px] font-extrabold uppercase tracking-wide text-gold-700">{group.title}</p>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {group.items.map((item) => (
+              <div key={item.label} className="rounded-2xl bg-white px-3 py-3 text-center ring-1 ring-gold-200">
+                {item.swatch ? (
+                  <span
+                    className="mx-auto mb-1.5 block h-10 w-10 rounded-full ring-2 ring-navy-100"
+                    style={{ backgroundColor: item.swatch }}
+                    aria-hidden="true"
+                  />
+                ) : item.icon ? (
+                  <span className="mb-1 block text-2xl leading-none" aria-hidden="true">{item.icon}</span>
+                ) : null}
+                <span className="block text-[16px] font-bold leading-snug text-navy-900">{item.label}</span>
+                <span className="mt-0.5 block text-[13px] leading-snug text-navy-600">{item.note}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function DiagramVisual({ title, items }: { title: string; items: { label: string; note: string }[] }) {
   return (
@@ -754,6 +784,12 @@ export default function LessonVisual({ visual }: { visual: LessonVisualSpec }) {
       return (<Frame caption={visual.caption}><MovementVisual customSteps={visual.steps} /></Frame>);
     case 'wordTiles':
       return (<Frame caption={visual.caption}><WordTilesVisual words={visual.words} /></Frame>);
+    case 'fullSet':
+      return (
+        <Frame caption={visual.caption}>
+          <FullSetVisual title={visual.title} groups={visual.groups} />
+        </Frame>
+      );
     case 'diagram':
       return (
         <Frame caption={visual.caption}>
