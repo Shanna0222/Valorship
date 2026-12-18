@@ -12,6 +12,8 @@
    See docs/teacher-voice.md for the teacher tone standard.
 --------------------------------------------------------------------------- */
 
+import { getSpokenNameFixes } from './namePronunciation';
+
 export const AUTO_READ_KEY = 'valorship.autoReadTeacher';
 export const VOICE_URI_KEY = 'valorship.teacherVoiceURI';
 
@@ -307,17 +309,25 @@ export function pickVoice(
    point every speak() call passes through) — the name on screen, in
    grades, and everywhere else stays spelled correctly.
    Rhea is pronounced "ray-ah" (Shanna, Dec 17); voices tend to say
-   "ree-uh". Word-boundary match, so names merely containing it
-   (Rheanna) are untouched; possessives keep their 's ("Ray-ah's"). */
-const SPOKEN_NAME_FIXES: Array<{ written: RegExp; spoken: string }> = [
-  { written: /\bRhea\b/gi, spoken: 'Ray-ah' },
-];
+   "ree-uh". Parents can set any student's pronunciation on the Students
+   page. Whole-name match, so names merely containing it (Rheanna) are
+   untouched; possessives keep their 's ("Ray-ah's"). */
+/* Every student's parent-set pronunciation (Students page -> "How the
+   teacher pronounces the name"), plus presets like Rhea -> Ray-ah, from
+   namePronunciation.ts. Read fresh on each speak() so switching students
+   or editing a pronunciation takes effect immediately. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function fixSpokenNames(text: string): string {
   let result = text;
-  for (const { written, spoken } of SPOKEN_NAME_FIXES) {
-    result = result.replace(written, (match) =>
-      match === match.toUpperCase()
+  for (const { written, spoken } of getSpokenNameFixes()) {
+    // Whole-name match only: names merely containing it (Rheanna) and
+    // spelled-out letters (R-H-E-A) are untouched; possessives keep 's.
+    const pattern = new RegExp(`(?<![A-Za-z])${escapeRegExp(written)}(?![A-Za-z])`, 'gi');
+    result = result.replace(pattern, (match) =>
+      match === match.toUpperCase() && match !== match.toLowerCase()
         ? spoken.toUpperCase()
         : match[0] === match[0].toLowerCase()
           ? spoken.toLowerCase()
