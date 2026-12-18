@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import Layout from './components/Layout';
 import { LoadingState } from './components/ui';
 import { useAuth } from './context/AuthContext';
@@ -18,6 +18,7 @@ import GarageSample from './pages/GarageSample';
 import Teacher from './pages/Teacher';
 import StudentHome from './pages/StudentHome';
 import TesterStats from './pages/TesterStats';
+const Avatar3DDemo = lazy(() => import('./pages/Avatar3DDemo'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, configured } = useAuth();
@@ -68,6 +69,7 @@ export default function App() {
         <Route path="rewards" element={<Rewards />} />
         <Route path="avatar-sample" element={<AvatarSample />} />
         <Route path="garage-sample" element={<GarageSample />} />
+        <Route path="avatar-3d-demo" element={<Suspense fallback={<LoadingState label="Loading 3D demo…" />}><Avatar3DDemo /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
