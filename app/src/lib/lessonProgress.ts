@@ -19,7 +19,7 @@ import { supabase } from './supabaseClient';
 export interface RemoteLessonProgress {
   skillId: string;
   subject: string;
-  guidedState: Record<number, 'hint' | 'answer'>;
+  guidedState: Record<number, 'hint' | 'how'>;
   status: 'in-progress' | 'done';
   scrollY: number;
   updatedAt: string;
@@ -31,7 +31,7 @@ function toRemote(row: Record<string, unknown>): RemoteLessonProgress {
     subject: String(row.subject ?? ''),
     guidedState:
       row.guided_state && typeof row.guided_state === 'object'
-        ? (row.guided_state as Record<number, 'hint' | 'answer'>)
+        ? (row.guided_state as Record<number, 'hint' | 'how'>)
         : {},
     status: row.status === 'done' ? 'done' : 'in-progress',
     scrollY: typeof row.scroll_y === 'number' ? row.scroll_y : 0,
@@ -85,7 +85,7 @@ export async function saveLessonProgress(input: {
   studentId: string;
   skillId: string;
   subject: string;
-  guidedState: Record<number, 'hint' | 'answer'>;
+  guidedState: Record<number, 'hint' | 'how'>;
   status: 'in-progress' | 'done';
   scrollY: number;
   updatedAt: string;

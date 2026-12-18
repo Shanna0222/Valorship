@@ -9,7 +9,8 @@ import type { Skill } from './types';
    a worked example, progressive hints, or her own typed question. Answers
    are rule-based from the lesson's taught facts/vocabulary/steps, so help
    stays inside teach-then-test. The practice answer is never given away
-   (guiding questions instead) until the question is completed/revealed.
+   (guiding questions instead) until the question is answered correctly.
+   A missed question never unlocks the answer (anti-cheat, Dec 18).
    Friday Test mode only clarifies wording and defines words — no hints.
    Every interaction is logged (localStorage + optional teacher_questions
    table) so parents can spot confusion patterns.
@@ -28,7 +29,7 @@ export interface AskContext {
   mode: AskMode;
   /** Attempts already used on the current question. */
   attempts: number;
-  /** True once the question is answered correctly or revealed (full help OK). */
+  /** True only once answered correctly (full help OK). Missed ≠ completed. */
   completed: boolean;
 }
 
@@ -211,7 +212,7 @@ function escapeRegExp(s: string): string {
 
 /**
  * Never hand over the current practice/test answer: blank it out of any
- * help text until the question is completed (correct or revealed).
+ * help text until the question is answered correctly.
  */
 function guardAnswer(lines: string[], ctx: AskContext): string[] {
   if (ctx.completed || !ctx.question) return lines;
