@@ -5,6 +5,7 @@ import StudentSwitcher from './StudentSwitcher';
 import AskTeacher from './teacher/AskTeacher';
 import { loadVoiceURI } from '../lib/speech';
 import { isCurrentUserAdmin } from '../lib/adminStats';
+import { VALORSHIP_CONTACT_EMAIL, VALORSHIP_CONTACT_MAILTO } from '../lib/contact';
 import { usePortal } from '../context/PortalContext';
 import { useStudentContext } from '../context/StudentContext';
 import {
@@ -185,6 +186,12 @@ export default function Layout() {
                 ? 'Your lessons, your coins, your world. A parent marks skills Mastered when you are ready.'
                 : 'Parents always approve advancement. Valorship assists — it never replaces parental judgment.'}
             </p>
+            {!isStudentPortal && (
+              <a href={VALORSHIP_CONTACT_MAILTO} className="mt-4 block rounded-2xl bg-gold-400 px-4 py-3 text-center text-sm font-bold text-navy-950 transition hover:bg-gold-300">
+                ✉️ Contact us
+                <span className="mt-0.5 block break-all text-[11px] font-semibold">{VALORSHIP_CONTACT_EMAIL}</span>
+              </a>
+            )}
           </div>
         </div>
       </aside>
@@ -239,6 +246,14 @@ export default function Layout() {
           <p className="text-xs font-medium tracking-wide text-navy-400">
             Valorship — <span className="font-display italic text-navy-500">Learning With Purpose</span>
           </p>
+          {!isStudentPortal && (
+            <p className="mt-2 text-xs text-navy-500">
+              Questions or feedback?{' '}
+              <a href={VALORSHIP_CONTACT_MAILTO} className="font-bold text-navy-700 underline decoration-gold-400 decoration-2 underline-offset-2">
+                Contact us: {VALORSHIP_CONTACT_EMAIL}
+              </a>
+            </p>
+          )}
         </footer>
       </div>
 
