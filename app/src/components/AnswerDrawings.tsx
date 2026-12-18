@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   fetchDrawingRecords,
   type AnswerDrawing,
+  type AnswerNote,
   type DrawingArchiveRecord,
 } from '../lib/drawings';
 import type { Student } from '../lib/types';
@@ -105,6 +106,48 @@ export function DrawingGallery({
   );
 }
 
+/** Typed notepad pages sent with answers (workbook practice). */
+export function NoteGallery({
+  notes,
+  studentName,
+}: {
+  notes: AnswerNote[];
+  studentName?: string;
+}) {
+  if (notes.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-3">
+      {notes.map((note, i) => (
+        <figure
+          key={`${note.questionIndex}-${i}`}
+          className="w-72 max-w-full rounded-2xl border-2 border-gold-200 bg-[#fffdf6] p-4"
+        >
+          <figcaption className="text-[13px] leading-snug text-navy-600">
+            <span className="font-bold text-navy-800">
+              📝 Q{note.questionIndex + 1}
+              {note.correct !== undefined
+                ? note.correct
+                  ? ' ✓'
+                  : ' — review'
+                : ''}
+            </span>{' '}
+            {note.prompt}
+            {note.givenAnswer && (
+              <span className="block">
+                {studentName ? `${studentName} answered` : 'Answered'}:{' '}
+                <strong>{note.givenAnswer}</strong>
+              </span>
+            )}
+          </figcaption>
+          <pre className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white/70 px-3 py-2 font-sans text-[17px] leading-relaxed text-navy-900">
+            {note.notepadText}
+          </pre>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
 const SOURCE_LABELS: Record<DrawingArchiveRecord['source'], string> = {
   workbook: 'Workbook practice',
   multiplication: 'Multiplication practice',
@@ -135,17 +178,17 @@ export default function RecentAnswerDrawings({
   const visible = (records ?? []).slice(0, compact ? 3 : 10);
 
   return (
-    <section className="card animate-fade-up mt-6 px-6 py-6 sm:px-8" aria-label="Drawings sent with answers">
-      <h3 className="section-title">🎨 Drawings {student.first_name} sent with answers</h3>
+    <section className="card animate-fade-up mt-6 px-6 py-6 sm:px-8" aria-label="Drawings and notepad work sent with answers">
+      <h3 className="section-title">🎨 Drawings & 📝 notepad work {student.first_name} sent with answers</h3>
       <p className="mt-1 text-sm text-navy-500">
-        When {student.first_name} taps “📤 Send drawing with my answer” on the drawing board,
-        her work shows up here — tap any drawing to see it big.
+        Drawings she sends from the drawing board and typed notepad pages from
+        workbook practice show up here — tap any drawing to see it big.
       </p>
       {records === null ? (
-        <p className="mt-4 text-[15px] text-navy-600">Checking for drawings…</p>
+        <p className="mt-4 text-[15px] text-navy-600">Checking for sent work…</p>
       ) : visible.length === 0 ? (
         <p className="mt-4 text-[15px] text-navy-600">
-          No drawings sent yet. They will appear here after practice.
+          No drawings or notepad pages sent yet. They will appear here after practice.
         </p>
       ) : (
         <div className="mt-5 space-y-6">
@@ -167,6 +210,11 @@ export default function RecentAnswerDrawings({
                 {record.drawings.length === 1 ? '' : 's'}
               </p>
               <DrawingGallery drawings={record.drawings} studentName={student.first_name} />
+              {(record.notes?.length ?? 0) > 0 && (
+                <div className="mt-3">
+                  <NoteGallery notes={record.notes!} studentName={student.first_name} />
+                </div>
+              )}
             </div>
           ))}
         </div>
