@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useStudents } from '../lib/useStudents';
 import SetupNotice from '../components/SetupNotice';
 import DrawingBoard from '../components/teacher/DrawingBoard';
+import Notepad from '../components/teacher/Notepad';
 import MultiplicationTab from '../components/teacher/MultiplicationTab';
 import LessonVisual from '../components/teacher/LessonVisual';
 import FridayTest from '../components/teacher/FridayTest';
@@ -22,13 +23,14 @@ import {
   type AutosaveStatus,
 } from '../lib/autosave';
 import RecentTeacherQuestions from '../components/RecentTeacherQuestions';
-import { DrawingGallery } from '../components/AnswerDrawings';
+import { DrawingGallery, NoteGallery } from '../components/AnswerDrawings';
 import {
   NO_DRAWING,
   archiveDrawings,
   insertPracticeSessions,
   makeDrawingRecord,
   type AnswerDrawing,
+  type AnswerNote,
   type SelectedDrawing,
 } from '../lib/drawings';
 import BreakBanner from '../components/BreakBanner';
@@ -133,6 +135,10 @@ interface WorkbookSave {
   /** Drawing selected for the current question + drawings already sent. */
   currentDrawing?: SelectedDrawing;
   sentDrawings?: AnswerDrawing[];
+  /** 📝 Notepad text per question index + pages already sent. */
+  notepadByQuestion?: Record<number, string>;
+  sentNotes?: AnswerNote[];
+  showNotepad?: boolean;
 }
 
 /** Lesson progress snapshot: where she left off, guided answers, done state. */
@@ -294,6 +300,7 @@ export default function Teacher() {
   const [nowSpeakingVoice, setNowSpeakingVoice] = useState<string | null>(() => getCurrentVoiceName());
   useEffect(() => onCurrentVoiceChanged(setNowSpeakingVoice), []);
   const [showBoard, setShowBoard] = useState(false);
+  const [showNotepad, setShowNotepad] = useState(false);
   // Focus mode (Dec 17): lesson/practice show only the work + its tools.
   // Everything else lives behind More / Change subject / collapsed sections.
   const [showMore, setShowMore] = useState(false);
@@ -318,6 +325,9 @@ export default function Teacher() {
   const [recommendationNote, setRecommendationNote] = useState<string | null>(null);
   const [currentDrawing, setCurrentDrawing] = useState<SelectedDrawing>(NO_DRAWING);
   const [sentDrawings, setSentDrawings] = useState<AnswerDrawing[]>([]);
+  // 📝 Notepad (all grades): typed work per question, sent with answers.
+  const [notepadByQuestion, setNotepadByQuestion] = useState<Record<number, string>>({});
+  const [sentNotes, setSentNotes] = useState<AnswerNote[]>([]);
   // P5 insight data: last 14 days of practice + gradebook for this student.
   const [insightSessions, setInsightSessions] = useState<PracticeSession[]>([]);
   const [insightGrades, setInsightGrades] = useState<GradebookEntry[]>([]);
@@ -776,6 +786,9 @@ export default function Teacher() {
     setCorrectCount(save.correctCount);
     setCurrentDrawing(save.currentDrawing ?? NO_DRAWING);
     setSentDrawings(save.sentDrawings ?? []);
+    setNotepadByQuestion(save.notepadByQuestion ?? {});
+    setSentNotes(save.sentNotes ?? []);
+    setShowNotepad(save.showNotepad ?? false);
     setCoinsEarned(0);
     setSaveNote(null);
     setGradePosted(null);
@@ -852,6 +865,9 @@ export default function Teacher() {
       correctCount,
       currentDrawing,
       sentDrawings,
+      notepadByQuestion,
+      sentNotes,
+      showNotepad,
     };
     const status = saveAutosaveDetailed(
       autosaveKey('workbook', selectedStudent, owner.skillId),
@@ -876,6 +892,9 @@ export default function Teacher() {
     correctCount,
     currentDrawing,
     sentDrawings,
+    notepadByQuestion,
+    sentNotes,
+    showNotepad,
   ]);
 
   // P5: recent low scores (last 14 days, under 85%). Practice is grouped by
@@ -977,6 +996,9 @@ export default function Teacher() {
     setCorrectCount(0);
     setCurrentDrawing(NO_DRAWING);
     setSentDrawings([]);
+    setNotepadByQuestion({});
+    setSentNotes([]);
+    setShowNotepad(false);
     setCoinsEarned(0);
     setSaveNote(null);
     setGradePosted(null);
@@ -1060,6 +1082,9 @@ export default function Teacher() {
     setCorrectCount(0);
     setCurrentDrawing(NO_DRAWING);
     setSentDrawings([]);
+    setNotepadByQuestion({});
+    setSentNotes([]);
+    setShowNotepad(false);
     setCoinsEarned(0);
     setSaveNote(null);
     setGradePosted(null);
@@ -1296,6 +1321,27 @@ export default function Teacher() {
       ]);
     }
 
+    // Attach the notepad page to THIS submitted answer (a retry replaces
+    // it, so the final attempt's typed work is what the parent sees).
+    const notepadText = (notepadByQuestion[qIndex] ?? '').trim();
+    if (notepadText) {
+      const note: AnswerNote = {
+        kind: 'notepad',
+        questionIndex: qIndex,
+        prompt: currentQuestion.prompt,
+        givenAnswer: given.trim(),
+        correct: checkAnswer(currentQuestion, given),
+        notepadText,
+        attachedAt: new Date().toISOString(),
+      };
+      setSentNotes((prev) => [
+        ...prev.filter((n) => n.questionIndex !== qIndex),
+        note,
+      ]);
+    } else {
+      setSentNotes((prev) => prev.filter((n) => n.questionIndex !== qIndex));
+    }
+
     if (checkAnswer(currentQuestion, given)) {
       if (attempts === 0) setFirstTryCorrect((n) => n + 1);
       setCorrectCount((n) => n + 1);
@@ -1373,6 +1419,7 @@ export default function Teacher() {
       subject: activeSkill.subject,
       skillId: activeSkill.id,
       drawings: sentDrawings,
+      notes: sentNotes,
     });
     if (supabase) {
       const { error: insertErr, storedInDb } = await insertPracticeSessions(
@@ -1387,7 +1434,7 @@ export default function Teacher() {
             score_pct: scorePct,
           },
         ],
-        [sentDrawings],
+        [[...sentDrawings, ...sentNotes]],
       );
       archiveDrawings({ ...drawingRecord, storedInDb });
       if (insertErr) {
@@ -2686,6 +2733,14 @@ export default function Teacher() {
                     >
                       {showBoard ? 'Hide drawing board' : '✏️ Drawing board'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNotepad((v) => !v)}
+                      aria-pressed={showNotepad}
+                      className="btn-ghost min-h-[52px] px-6 py-3.5 text-base"
+                    >
+                      {showNotepad ? 'Hide notepad' : '📝 Notepad'}
+                    </button>
                     <AskTeacher
                       className="min-h-[52px] px-5 py-3 text-base sm:px-4 sm:text-[15px]"
                       voiceURI={voiceURI}
@@ -2741,6 +2796,30 @@ export default function Teacher() {
                     </button>
                     </div>
                   </details>
+
+                  {showNotepad && (
+                    <div className="mt-6">
+                      <Notepad
+                        key={`notepad-${qIndex}`}
+                        questionNumber={qIndex + 1}
+                        value={notepadByQuestion[qIndex] ?? ''}
+                        onChange={(text) =>
+                          setNotepadByQuestion((prev) => ({ ...prev, [qIndex]: text }))
+                        }
+                        onClear={() => {
+                          setNotepadByQuestion((prev) => ({ ...prev, [qIndex]: '' }));
+                          setSentNotes((prev) =>
+                            prev.filter((n) => n.questionIndex !== qIndex),
+                          );
+                        }}
+                        onUseAsAnswer={
+                          currentQuestion.kind === 'choice'
+                            ? undefined
+                            : () => setInput((notepadByQuestion[qIndex] ?? '').trim())
+                        }
+                      />
+                    </div>
+                  )}
 
                   {showBoard && (
                     <div className="mt-6">
@@ -2832,6 +2911,19 @@ export default function Teacher() {
                             : `${studentName} chose to send these drawings — tap one to see it big.`}
                         </p>
                         <DrawingGallery drawings={sentDrawings} studentName={studentName} />
+                      </div>
+                    )}
+                    {sentNotes.length > 0 && (
+                      <div className="mt-5 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
+                        <p className="font-display text-lg font-semibold text-navy-900">
+                          📝 Notepad pages sent with answers ({sentNotes.length})
+                        </p>
+                        <p className="mb-3 mt-1 text-[15px] text-navy-700">
+                          {isStudentPortal
+                            ? 'Your parent can read your typed work with your answers. Nice work showing your thinking!'
+                            : `${studentName} typed this work on the notepad — read it with each answer.`}
+                        </p>
+                        <NoteGallery notes={sentNotes} studentName={studentName} />
                       </div>
                     )}
 
