@@ -30,6 +30,8 @@ import {
   type DoneTodayMap,
 } from '../lib/todayDone';
 import { learningStreak } from '../lib/mastery';
+import { calmClearClass, syncCalmClear, useCalmClear } from '../lib/calmClear';
+import { BreakButton, VisualSchedule } from '../components/CalmClear';
 import StudentMasteryCards from '../components/StudentMasteryCards';
 import { SUBJECTS, SUBJECT_META, subjectsForGrade, type AttendanceRecord, type GradebookEntry, type PracticeSession, type Skill, type StudentSkill, type Subject } from '../lib/types';
 
@@ -139,6 +141,9 @@ export default function StudentHome() {
 
   const remainingToday = todaysLessons.filter((entry) => !entry.done);
 
+  const calm = useCalmClear(student?.id);
+  useEffect(() => { if (student) syncCalmClear(student.id, student.calm_clear); }, [student?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
   const isFriday = new Date().getDay() === 5;
   const streak = useMemo(() => learningStreak(attendance, sessions), [attendance, sessions]);
   // Ask-the-Teacher context for this page: the first of today's lessons
@@ -173,7 +178,7 @@ export default function StudentHome() {
   }
 
   return (
-    <div className="pb-24 sm:pb-20">
+    <div className={`pb-24 sm:pb-20 ${calmClearClass(calm)}`}>
       <BreakBanner studentId={student.id} studentName={student.first_name} showUpcoming />
 
       {/* Greeting ------------------------------------------------------- */}
@@ -192,6 +197,7 @@ export default function StudentHome() {
               {student.reward_world === 'garage' ? 'The Garage' : 'Avatar Studio'}
             </p>
           </div>
+          {!(calm.enabled && calm.hideStreaks) && (
           <div className="flex items-center gap-3 rounded-3xl bg-white/10 px-5 py-4 ring-1 ring-white/20 backdrop-blur-sm">
             <span className="text-4xl" aria-hidden="true">🔥</span>
             <span>
@@ -203,6 +209,7 @@ export default function StudentHome() {
               </span>
             </span>
           </div>
+          )}
           <div className="flex items-center gap-3 rounded-3xl bg-white/10 px-5 py-4 ring-1 ring-white/20 backdrop-blur-sm">
             <ValorCoin className="h-12 w-12" />
             <span>
@@ -216,6 +223,19 @@ export default function StudentHome() {
           </div>
         </div>
       </section>
+
+      {calm.enabled && calm.visualSchedule && (
+        <VisualSchedule
+          now={remainingToday[0] ? `${remainingToday[0].subject}: ${remainingToday[0].next?.skill.name ?? ''}` : null}
+          next={remainingToday[1] ? `${remainingToday[1].subject}: ${remainingToday[1].next?.skill.name ?? ''}` : null}
+          done={todaysLessons.filter((e) => e.done).map((e) => e.subject)}
+        />
+      )}
+      {calm.enabled && calm.breakButton && (
+        <div className="mt-4 flex justify-center">
+          <BreakButton minutes={calm.breakMinutes} showCards={calm.sensoryCards} />
+        </div>
+      )}
 
       {/* ✅💪🎯 Centerpiece: know / practicing / learning next ------------- */}
       <StudentMasteryCards
@@ -250,7 +270,7 @@ export default function StudentHome() {
           </div>
         )}
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          {todaysLessons.map(({ subject, next, done, completedSkill }) =>
+          {(calm.enabled && calm.twoChoices && !showAllSubjects ? todaysLessons.slice(0, 2) : todaysLessons).map(({ subject, next, done, completedSkill }) =>
             done ? (
               <div
                 key={subject}
@@ -305,6 +325,17 @@ export default function StudentHome() {
             ),
           )}
         </div>
+        {calm.enabled && calm.twoChoices && todaysLessons.length > 2 && (
+          <div className="mt-4 text-center">
+            <p className="text-[16px] font-semibold text-navy-700">
+              {showAllSubjects ? 'Here are all of today’s subjects.' : 'Pick one of these two to start. The others will wait.'}
+            </p>
+            <button type="button" onClick={() => setShowAllSubjects((v) => !v)}
+              className="btn-ghost mt-2 min-h-[52px] px-6 py-3 text-[16px]">
+              {showAllSubjects ? 'Show only 2 choices' : 'Show all subjects'}
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Big shortcuts ------------------------------------------------------ */}

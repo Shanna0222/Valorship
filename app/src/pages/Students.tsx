@@ -17,6 +17,8 @@ import {
   setNamePronunciation,
 } from '../lib/namePronunciation';
 import { speak } from '../lib/speech';
+import { CalmClearParentPanel } from '../components/CalmClear';
+import { syncCalmClear } from '../lib/calmClear';
 
 export default function Students() {
   const { user, configured } = useAuth();
@@ -33,6 +35,8 @@ export default function Students() {
     setPinNote(err ?? '✓ Parent PIN saved. It will be asked when leaving the Student Portal.');
     if (!err) setPinInput('');
   }
+
+  useEffect(() => { students.forEach((s) => syncCalmClear(s.id, s.calm_clear)); }, [students]);
 
   // Arriving from the switcher's "Add student" shortcut: focus the form.
   useEffect(() => {
@@ -321,6 +325,7 @@ export default function Students() {
                     Delete
                   </button>
                 </div>
+                <CalmClearParentPanel studentId={s.id} firstName={s.first_name} />
               </li>
             ))}
           </ul>

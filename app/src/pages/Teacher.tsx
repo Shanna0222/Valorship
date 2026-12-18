@@ -83,6 +83,8 @@ import {
   saveLessonProgress,
 } from '../lib/lessonProgress';
 import { generateLesson, getTaughtFacts } from '../lib/lessons';
+import { calmClearClass, syncCalmClear, useCalmClear } from '../lib/calmClear';
+import { BreakButton, VisualSchedule } from '../components/CalmClear';
 import { createRecommendation } from '../lib/recommendations';
 import {
   checkAnswer,
@@ -362,6 +364,8 @@ export default function Teacher() {
   const answerInputRef = useRef<HTMLInputElement>(null);
 
   const student = students.find((s) => s.id === selectedStudent);
+  const calm = useCalmClear(selectedStudent);
+  useEffect(() => { if (student) syncCalmClear(student.id, student.calm_clear); }, [student?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeBreak = student ? breakForStudent(breaks, student.id) : null;
   const studentName = student?.first_name ?? 'Student';
   const gradeBand = normalizeGrade(student?.grade_level);
@@ -1559,7 +1563,7 @@ export default function Teacher() {
     : undefined;
 
   return (
-    <div className="pb-24 sm:pb-20">
+    <div className={`pb-24 sm:pb-20 ${calmClearClass(calm)}`}>
       {/* Focus mode: slim top bar only — the lesson is the page. */}
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="font-display text-2xl font-semibold tracking-tight text-navy-900">AI Teacher</h1>
@@ -2058,6 +2062,22 @@ export default function Teacher() {
           <div className="mx-auto mt-5 w-full max-w-3xl">
             {/* Main column: lesson / practice / results --------------------- */}
             <div className="min-w-0">
+              {calm.enabled && activeSkill && (
+                <div className="mb-4">
+                  {calm.visualSchedule && (
+                    <VisualSchedule
+                      now={phase === 'lesson' ? `Learn: ${activeSkill.name}` : phase === 'practice' ? `Practice questions` : 'Finished'}
+                      next={phase === 'lesson' ? 'Practice questions' : 'Break or next subject'}
+                      done={phase === 'results' ? [activeSkill.subject] : []}
+                    />
+                  )}
+                  {calm.breakButton && (
+                    <div className="mt-3 flex justify-center">
+                      <BreakButton minutes={calm.breakMinutes} showCards={calm.sensoryCards} />
+                    </div>
+                  )}
+                </div>
+              )}
               {activeSkill && (
                 <div className="mb-4 grid grid-cols-2 gap-2" role="tablist" aria-label="Lesson or practice">
                   <button
@@ -2165,6 +2185,16 @@ export default function Teacher() {
                         </span>
                       )}
                     </p>
+                    {calm.enabled && calm.simpleInstructions && (
+                      <div className="mb-5 rounded-3xl border-2 border-teal-200 bg-teal-50/70 px-5 py-4">
+                        <p className="font-display text-lg font-semibold text-navy-900">Here is the plan</p>
+                        <ol className="mt-2 list-decimal space-y-1 pl-6 text-[17px] leading-relaxed text-navy-800">
+                          <li>First, read or listen to this lesson.</li>
+                          <li>Then, try the “Your turn” part.</li>
+                          <li>Last, tap Practice when you are ready. You can take a break anytime.</li>
+                        </ol>
+                      </div>
+                    )}
                     {lesson && (
                       <>
                         {/* Hook */}
