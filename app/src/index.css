@@ -558,3 +558,16 @@
     animation: none;
   }
 }
+
+/* Calm & Clear mode (parent-enabled per student) ------------------------- */
+.calm-no-motion *, .calm-no-motion *::before, .calm-no-motion *::after {
+  animation: none !important; transition: none !important; scroll-behavior: auto !important;
+}
+.calm-large-text { font-size: 112.5%; line-height: 1.65; }
+.calm-large-text p, .calm-large-text li { line-height: 1.7; }
+.calm-colors { color: #0b1f3a; }
+.calm-colors .card { background: #ffffff; border: 2px solid #b9c8dc; box-shadow: none; }
+.calm-colors .navy-panel { background: #10294d !important; }
+.calm-colors a:focus-visible, .calm-colors button:focus-visible {
+  outline: 4px solid #0f766e; outline-offset: 2px;
+}
