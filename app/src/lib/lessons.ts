@@ -281,11 +281,11 @@ function mathAddSub(c: Ctx): LessonDraft {
   const withinMatch = c.text.match(/within ([\d,]+)/);
   const cap = withinMatch ? Number(withinMatch[1].replace(/,/g, '')) : range;
   const big = cap >= 100;
-  const a = big ? c.ri(126, Math.min(cap - 60, 486)) : c.ri(4, Math.min(cap - 2, 9));
-  const b = big ? c.ri(38, 297) : c.ri(2, Math.max(3, cap - a));
+  const a = cap >= 1000 ? c.ri(126, 486) : cap >= 100 ? c.ri(26, 68) : c.ri(4, Math.min(cap - 2, 9));
+  const b = cap >= 1000 ? c.ri(38, 297) : cap >= 100 ? c.ri(14, Math.max(15, cap - a)) : c.ri(2, Math.max(2, cap - a));
   const sum = a + b;
-  const subA = big ? c.ri(300, Math.min(cap, 900)) : c.ri(6, Math.min(cap, 15));
-  const subB = big ? c.ri(47, subA - 50) : c.ri(2, subA - 1);
+  const subA = cap >= 1000 ? c.ri(300, 900) : cap >= 100 ? c.ri(52, 98) : c.ri(6, Math.min(cap, 15));
+  const subB = cap >= 1000 ? c.ri(47, subA - 50) : cap >= 100 ? c.ri(14, subA - 10) : c.ri(2, subA - 1);
   const obj = c.pick(OBJECTS);
   const strategy = big ? 'Line up the places, then regroup' : 'Make a ten, then add the rest';
   return {
@@ -1066,6 +1066,47 @@ function mathAlgebraData(c: Ctx): LessonDraft {
 }
 
 function mathWordProblem(c: Ctx): LessonDraft {
+  if (c.grade <= 2) {
+    const a = c.ri(4, c.grade <= 1 ? 12 : 48);
+    const b = c.ri(2, c.grade <= 1 ? 20 - a : 40);
+    const obj = c.pick(OBJECTS); const friend = c.pick(KID_NAMES);
+    return {
+      hook: `${c.name}, a word problem is a little story with numbers. We read the story, draw it, and then add or subtract.`,
+      vocabulary: [
+        { word: 'unknown', definition: 'the number the story asks you to find' },
+        { word: 'in all', definition: 'words that often mean add everything together' },
+        { word: 'left', definition: 'words that often mean subtract to find what remains' },
+      ],
+      strategyName: 'Read, draw, add or subtract, check',
+      teachSteps: [
+        'Read the whole story. What is happening? What does it ask?',
+        'Draw the objects or use counters to show the story.',
+        'Joining or getting more means add. Giving away or comparing means subtract.',
+        'Write the equation, solve it, and check by counting your drawing.',
+      ],
+      workedExamples: [
+        {
+          title: 'Watch me solve a joining story',
+          problem: `${friend} has ${a} ${obj} and gets ${b} more. How many ${obj} in all?`,
+          steps: [`Draw ${a} ${obj}, then draw ${b} more.`, `Getting more means add: ${a} + ${b} = ${a + b}.`],
+          answer: `${a + b} ${obj}`,
+        },
+        {
+          title: 'Watch me solve a taking-away story',
+          problem: `${friend} has ${a + b} ${obj} and gives away ${b}. How many are left?`,
+          steps: [`Draw ${a + b} ${obj} and cross out ${b}.`, `Giving away means subtract: ${a + b} − ${b} = ${a}.`],
+          answer: `${a} ${obj} left`,
+        },
+      ],
+      visual: { kind: 'barModel', parts: 2, partLabel: `${a}`, totalLabel: `${a} + ${b}`, caption: `Draw the story: ${a} and ${b} more makes ${a + b} in all.` },
+      guided: [
+        { prompt: `You have ${a} pencils and find ${b} more. How many in all?`, hint: `Add: ${a} + ${b}.`, answer: fmt(a + b), explanation: `${a} + ${b} = ${a + b} pencils.` },
+        { prompt: 'A story says "gives away" and asks how many are left. Add or subtract?', hint: 'Taking away…', answer: 'subtract', explanation: 'Giving away means subtract to find what is left.' },
+      ],
+      mistakes: [{ mistake: 'Adding every number without reading the story.', fix: 'Draw the story first — the drawing shows add or subtract.' }],
+      parentTip: 'Hands-on: act the story out with toys or snacks, draw it, then write the equation together.',
+    };
+  }
   const groups = c.ri(3, 6);
   const each = c.ri(4, 9);
   const extra = c.ri(2, 9);
@@ -1588,6 +1629,34 @@ function scienceLesson(c: Ctx): LessonDraft {
     });
   }
 
+  if (c.grade <= 2 && has('grow and change', 'resemble', 'young plants', 'observe, ask', 'observations', 'testable question')) {
+    // K–2 science practices: observe, draw, label, sequence growth.
+    // Variable/hypothesis language is Grade 3+ (Dec 18 audit).
+    return contentLesson({
+      hook: `${c.name}, scientists look very carefully, draw what they see, and tell what changed. Today you observe like a scientist.`,
+      strategyName: 'Look, draw, label, tell',
+      intro: ['Scientists use their eyes, ears, and hands to observe. Then they draw and label what they saw so they can remember and compare. Young plants and animals grow and change, and they often look like their parents.'],
+      facts: [
+        fact('observe', 'look, listen, and feel carefully to learn', 'noticing a sprout is taller today', 'guessing without looking'),
+        fact('label', 'a word that names a part of a drawing', 'writing "leaf" next to a leaf drawing', 'a drawing with no words'),
+        fact('grow', 'get bigger and change over time', 'a seed becomes a sprout, then a plant', 'a rock staying the same'),
+        fact('resemble', 'look like someone or something', 'a puppy looks like its mother dog', 'a puppy looking like a fish'),
+        fact('record', 'draw or write what you observed so you can check later', 'drawing the plant each day', 'forgetting what it looked like'),
+      ],
+      workedExamples: [
+        { title: 'Watch me observe', problem: 'How has this plant changed?', steps: ['Look carefully: yesterday a seed, today a green sprout.', 'Draw it and label the sprout and roots.', 'Tell: it grew and changed.'], answer: 'It sprouted and grew' },
+        { title: 'Watch me compare', problem: 'How does a kitten resemble a cat?', steps: ['Both have fur, ears, whiskers, and a tail.', 'The kitten is smaller and will grow.'], answer: 'Same body parts, smaller size' },
+      ],
+      visualTitle: 'Observe and record',
+      guided: [
+        { prompt: 'What do scientists do first: observe or guess?', hint: 'Look carefully first.', answer: 'observe', explanation: 'Scientists observe carefully, then draw and tell what they saw.' },
+        { prompt: 'A puppy grows into a dog. Name one way it resembles its mother.', hint: 'Fur, ears, tail…', answer: 'fur, ears, and a tail like its mother', explanation: 'Young animals resemble their parents and grow and change.' },
+      ],
+      mistakes: [{ mistake: 'Drawing what you imagine instead of what you see.', fix: 'Look again, then draw only what is really there and label it.' }],
+      parentTip: 'Hands-on: observe a plant, pet, or backyard animal together; draw it, label parts, and compare with a drawing from last week.',
+    });
+  }
+
   if (has('fair test', 'variable', 'hypothesis', 'experiment', 'testable question')) {
     return contentLesson({
       hook: `${c.name}, scientists are like detectives: they ask a question, make a smart guess, and test it fairly. A fair test changes only one thing — otherwise you cannot tell what caused the result.`,
@@ -1784,6 +1853,33 @@ function scienceLesson(c: Ctx): LessonDraft {
     });
   }
 
+  if (has('landform', 'bodies of water', 'earth changes', 'erosion', 'weathering')) {
+    return contentLesson({
+      hook: `${c.name}, Earth’s surface has shapes — mountains, valleys, plains, rivers, and lakes. Today we name them and tell how Earth changes.`,
+      strategyName: 'Name the landform, describe its shape',
+      intro: ['Landforms are natural shapes of the land. Bodies of water are places where water collects or flows. Earth changes slowly (erosion by water and wind) and quickly (floods, earthquakes, volcanoes).'],
+      facts: [
+        fact('mountain', 'land that rises high above the land around it', 'a tall rocky peak', 'a flat plain'),
+        fact('valley', 'low land between hills or mountains', 'a river valley', 'a mountain top'),
+        fact('plain', 'a large flat area of land', 'flat grassland', 'a steep canyon'),
+        fact('river', 'flowing water that moves across the land', 'a river flowing to a lake', 'a dry desert'),
+        fact('lake', 'water surrounded by land', 'a lake with shores all around', 'an ocean'),
+        fact('erosion', 'water, wind, or ice slowly moving soil and rock', 'a river wearing down its banks', 'a volcano erupting in a day'),
+      ],
+      workedExamples: [
+        { title: 'Watch me identify', problem: 'Flat land stretching for miles with farms. What landform?', steps: ['It is flat and wide.', 'Flat wide land is a plain.'], answer: 'plain' },
+        { title: 'Watch me sort changes', problem: 'A river slowly carves a canyon over thousands of years. Slow or quick change?', steps: ['It takes a very long time.', 'That is slow change by erosion.'], answer: 'slow change (erosion)' },
+      ],
+      visualTitle: 'Landforms and water',
+      guided: [
+        { prompt: 'Which is a body of water: lake or mountain?', hint: 'Water collects there.', answer: 'lake', explanation: 'A lake is water surrounded by land.' },
+        { prompt: 'Is erosion a slow or quick change?', hint: 'It happens bit by bit.', answer: 'slow', explanation: 'Erosion moves soil and rock slowly over time.' },
+      ],
+      mistakes: [{ mistake: 'Calling every high place a mountain.', fix: 'Mountains rise high and steep; hills are lower and rounder.' }],
+      parentTip: 'Hands-on: build landforms with play dough or sand, add a river and lake, and label each one.',
+    });
+  }
+
   // General science fallback with taught facts from the objective.
   return contentLesson({
     hook: `${c.name}, scientists learn by observing carefully, asking questions, and testing ideas. Today’s investigation: ${lowerFirst(c.skill.name)}.`,
@@ -1797,14 +1893,16 @@ function scienceLesson(c: Ctx): LessonDraft {
     facts: [
       fact('observation', 'information gathered with senses or measuring tools', 'noticing a plant leaning toward light', 'guessing without looking'),
       fact('evidence', 'observations or measurements that support an explanation', 'recorded measurements in a table', 'an opinion with no data'),
-      fact('variable', 'the one thing changed on purpose in a fair test', 'changing only the amount of sunlight', 'changing everything at once'),
+      ...(c.grade >= 3 ? [fact('variable', 'the one thing changed on purpose in a fair test', 'changing only the amount of sunlight', 'changing everything at once')] : [fact('question', 'something a scientist wants to find out', '"Which plant grew taller?"', 'a guess with no looking')]),
       fact('conclusion', 'an explanation based on evidence that answers the question', '"The data show plants grew taller with more light."', 'a guess made before testing'),
     ],
     workedExamples: [
       {
         title: 'Watch me think like a scientist',
         problem: `How would a scientist investigate: ${lowerFirst(c.skill.name)}?`,
-        steps: ['Observe carefully and write down what you notice.', 'Ask a testable question and make a hypothesis.', 'Test fairly — change one variable — and record results.', 'Use evidence to state a conclusion.'],
+        steps: c.grade >= 3
+          ? ['Observe carefully and write down what you notice.', 'Ask a testable question and make a hypothesis.', 'Test fairly — change one variable — and record results.', 'Use evidence to state a conclusion.']
+          : ['Observe carefully and draw what you notice.', 'Ask a question about what you saw.', 'Look again or try it and record what happens.', 'Tell what you learned from what you observed.'],
         answer: 'Observe → question → fair test → evidence-based conclusion',
       },
       {
@@ -2348,6 +2446,34 @@ function elaLesson(c: Ctx): LessonDraft {
   }
 
   if (has('phonics', 'phonemic', 'phonological', 'alphabet', 'letter', 'sound', 'rhyme', 'syllable', 'blend', 'vowel', 'print concept', 'foundational')) {
+    if (c.grade <= 0) {
+      // Kindergarten: letter names/sounds and rhyming — blends, digraphs,
+      // and syllable counting are Grade 1+ (Dec 18 audit).
+      return contentLesson({
+        hook: `${c.name}, every letter has a name and a sound. Today we say them, hear them, and match them to pictures.`,
+        strategyName: 'See the letter, say its sound',
+        intro: ['Letters stand for sounds. When you know each letter sound, you can start to read words.'],
+        facts: [
+          fact('letter name', 'the name we call a letter, like A, B, C', 'the letter B is named "bee"', 'the sound /b/ is not the name'),
+          fact('letter sound', 'the sound a letter makes in a word', 'B says /b/ in bat', 'B named "bee" is its name'),
+          fact('uppercase and lowercase', 'big and small forms of the same letter', 'A and a are partners', 'A and B are different letters'),
+          fact('rhyme', 'words that end with the same sound', 'cat and hat rhyme', 'cat and cup do not rhyme'),
+          fact('first sound', 'the sound at the start of a word', 'sun starts with /s/', 'sun ends with /n/'),
+        ],
+        workedExamples: [
+          { title: 'Watch me say a letter sound', problem: 'What sound does M make?', steps: ['The letter is M, named "em".', 'M says /mmm/, like in map and moon.'], answer: '/m/ sound' },
+          { title: 'Watch me hear a rhyme', problem: 'Which word rhymes with cat: hat or cup?', steps: ['Cat ends with -at.', 'Hat ends with -at too. They rhyme!'], answer: 'hat' },
+        ],
+        visualTitle: 'Letter sounds',
+        visual: { kind: 'phonics', word: 'cat', highlight: 'c', caption: 'The letter C says /k/. Point to each letter and say its sound: c-a-t.' },
+        guided: [
+          { prompt: 'What sound does S make?', hint: 'Like a snake: sss.', answer: '/s/ sound', explanation: 'S says /s/, like in sun.' },
+          { prompt: 'Which word rhymes with pig: wig or pan?', hint: 'Pig ends with -ig.', answer: 'wig', explanation: 'Pig and wig both end in -ig.' },
+        ],
+        mistakes: [{ mistake: 'Mixing up a letter name and its sound.', fix: 'Name first ("bee"), then sound (/b/).' }],
+        parentTip: 'Hands-on: magnetic letters — name each letter, say its sound, and find something at home that starts with it.',
+      });
+    }
     return contentLesson({
       hook: `${c.name}, letters are secret codes for sounds. Once you know the code, you can unlock almost any word — even one you have never seen before.`,
       strategyName: 'Say the sounds, blend them together',
@@ -2868,6 +2994,7 @@ function mathLesson(c: Ctx): LessonDraft {
   const has = (...w: string[]) => hasWords(t, ...w);
   const nameHas = (...w: string[]) => hasWords(c.skill.name.toLowerCase(), ...w);
   if (nameHas('numeral', 'count')) return mathCounting(c);
+  if (nameHas('equal groups', 'arrays', 'repeated addition')) return mathMultiply(c);
   if (nameHas('addition', 'subtraction', 'add and subtract', 'join groups')) return mathAddSub(c);
   if (nameHas('multiplication', 'multiply')) return mathMultiply(c);
   if (nameHas('division', 'divide')) return mathDivide(c);
@@ -2903,6 +3030,55 @@ function mathLesson(c: Ctx): LessonDraft {
 /* Spelling, electives, and grade-banded courses: facts come from
    courseCatalog.ts (same source as the seed SQL), so practice only asks
    about what the lesson teaches. */
+
+function courseHook(subject: string, grade: number): string {
+  // Age-banded hooks (Dec 18 audit): one hook for K–12 read babyish to
+  // teenagers ("Word detectives… secret code" in Grade 6, the same Music
+  // line in Kindergarten and Grade 12).
+  const young = grade <= 2; const mid = grade <= 5; const teen = grade >= 9;
+  switch (subject) {
+    case 'Spelling':
+      return young
+        ? 'Word detectives, get ready — this week’s spelling pattern is your secret code for writing words correctly.'
+        : mid
+          ? 'Strong spellers look for patterns, not just letters. This week’s pattern will unlock a whole family of words.'
+          : 'Greek and Latin roots are the building blocks of academic vocabulary. Master the pattern and long words get easier.';
+    case 'Music':
+      return young
+        ? 'Music is patterns you can hear. Let’s make some.'
+        : mid
+          ? 'Music has a language of its own — notes, rhythms, and patterns. Today you read and use more of it.'
+          : teen
+            ? 'Musicianship is craft: reading, theory, performance, and production. Today you build the professional side of it.'
+            : 'Theory and listening sharpen every musician. Today you go deeper into how music is built.';
+    case 'Spanish':
+      return mid || young
+        ? '¡Vamos! Every Spanish word you learn opens a door to millions of people.'
+        : teen
+          ? 'Real Spanish, real conversation: today you build toward speaking and understanding with confidence.'
+          : '¡Vamos! Today you move from words to real sentences you can use.';
+    case 'Typing & Keyboarding':
+      return grade <= 4
+        ? 'Fingers on home row — today your keyboard speed and accuracy level up.'
+        : 'Touch typing is a lifelong tool. Accuracy first, then speed — today you build both.';
+    case 'Personal Finance':
+      return teen
+        ? 'Money decisions you make now compound for decades. Today you learn to make them deliberately.'
+        : 'Money skills are life skills. Today you learn to make money work for you.';
+    case 'Art':
+      return teen
+        ? 'Artists make deliberate choices about composition, technique, and style. Today you sharpen yours.'
+        : 'Artists see the world differently. Today you train your artist eyes and hands.';
+    case 'Computer Science':
+      return teen
+        ? 'Programming is problem-solving with precision. Today you build toward real software thinking.'
+        : 'Computers do exactly what we tell them — today you learn how to give the orders.';
+    case 'Biology':
+      return 'Life is amazing at every size, from cells to ecosystems. Let’s zoom in.';
+    default:
+      return COURSE_HOOKS[subject] ?? 'today we learn something new.';
+  }
+}
 
 const COURSE_HOOKS: Record<string, string> = {
   Spelling: 'Word detectives, get ready — this week’s spelling pattern is your secret code for writing words correctly.',
@@ -2964,7 +3140,7 @@ function peYoungLesson(c: Ctx, course: CourseSkill): LessonDraft {
     visualTitle: course.name,
     visual: {
       kind: 'movement',
-      caption: '▶ Watch the example for each move, then copy it — one move at a time. Warm up first, cool down last, parent nearby.',
+      caption: course.grade <= 5 ? '▶ Watch the example for each move, then copy it — one move at a time. Warm up first, cool down last, parent nearby.' : '▶ Watch the example for each move, then do the workout with good form. Warm up first, cool down last.',
       steps: facts.map((f, i) => movementStep(PE_ICONS[i % PE_ICONS.length], f.term, f.example)),
     },
     guided: [
@@ -3123,7 +3299,7 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
         },
       ];
   return contentLesson({
-    hook: `${c.name}, ${COURSE_HOOKS[course.subject] ?? 'today we learn something new.'} Today’s lesson: ${lowerFirst(course.name)}.`,
+    hook: `${c.name}, ${courseHook(course.subject, course.grade)} Today’s lesson: ${lowerFirst(course.name)}.`,
     strategyName: isSpelling ? 'See the pattern, say it, spell it, check it' : 'Learn the key facts, see examples, then try it',
     intro,
     facts,
@@ -3506,7 +3682,11 @@ export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
       ...draft.workedExamples.flatMap((e) => [e.problem, ...e.steps, e.answer]),
     ].join(' ').toLowerCase();
     const objectiveText = `${skill.name} ${objective}`.toLowerCase();
+    // Advanced glossary terms never inject into K–2 lessons just because
+    // an objective word matches (variable/hypothesis/percent in Grade 1).
+    const advancedTerms = new Set(['variable', 'hypothesis', 'percent', 'ratio', 'proportion', 'equation', 'algebra', 'function', 'exponent', 'probability', 'mean', 'median', 'democracy', 'constitution', 'amendment', 'photosynthesis', 'mitochondria', 'stoichiometry']);
     const missing = CONCEPT_GLOSSARY.filter(([term]) => {
+      if (c.grade <= 2 && advancedTerms.has(term)) return false;
       const variants = [term, term.replace(/s$/, ''), `${term}s`, `${term}es`];
       return (
         variants.some((v) => hasWords(objectiveText, v)) &&

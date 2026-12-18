@@ -1331,6 +1331,12 @@ const MUSIC: CourseDef = {
       'repetition|repeating patterns to make music memorable|a repeated chorus|never repeating anything',
       'cadence|the ending of a phrase, like punctuation|a final-sounding ending|the opening notes',
     ]],
+    [9, 'Ensemble & Theory', 'Reading music and ensemble skills', 'Read rhythms and melodies in treble and bass clef and hold an independent part in an ensemble.', 'Sight-read a short melody and perform an independent ensemble part.', [
+      'sight-reading|performing written music at first sight|reading a new melody without rehearsing it first|memorizing a song by ear',
+      'bass clef|the symbol for lower notes, also called F clef|left-hand piano notes|treble clef is for higher notes',
+      'ensemble|a group performing music together|a band or choir holding separate parts|a solo performer alone',
+      'key signature|sharps or flats at the start showing the key|one sharp means G major or E minor|a time signature shows beats per measure',
+    ]],
     [10, 'Theory', 'Harmony and chord progressions', 'Use I–IV–V–vi progressions and voice leading basics.', 'Harmonize a melody with a 4-chord progression.', [
       'chord progression|a series of chords in order|I–V–vi–IV pop progression|a single chord',
       'tonic|the home chord, I|C major in key of C|the dominant is V',

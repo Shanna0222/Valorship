@@ -78,14 +78,20 @@ export function recommendQueue(
   const levelBySkillId = new Map(studentSkills.map((ss) => [ss.skill_id, ss.level]));
   const levelOf = (skill: Skill): MasteryLevel => levelBySkillId.get(skill.id) ?? 'Not Introduced';
 
-  const subjectSkills = skills.filter((s) => s.subject === subject);
-  const atGrade = subjectSkills.filter((s) => (s.grade_band ?? 'Kindergarten') === gradeBand);
-  const earlier = subjectSkills.filter(
-    (s) => gradeNumber(s.grade_band) < gradeNumber(gradeBand),
-  );
-  const later = subjectSkills.filter(
-    (s) => gradeNumber(s.grade_band) > gradeNumber(gradeBand),
-  );
+  // Ungraded starter/catalog rows (grade_band null) are NOT Kindergarten:
+  // treating them as K put Algebra/Chemistry/Physics in a kindergartner's
+  // queue (Dec 18 all-grades audit). Only graded skills are recommendable.
+  const subjectSkills = skills.filter((s) => s.subject === subject && s.grade_band);
+  const atGrade = subjectSkills.filter((s) => s.grade_band === gradeBand);
+  // Fallback pools are nearest-grade-first: review means the grade just
+  // below (Grade 8 for a Grade 9 student), never Kindergarten work served
+  // to a teenager because an elective has no skill at their grade.
+  const earlier = subjectSkills
+    .filter((s) => gradeNumber(s.grade_band) < gradeNumber(gradeBand))
+    .sort((a, b) => gradeNumber(b.grade_band) - gradeNumber(a.grade_band) || bySortOrder(a, b));
+  const later = subjectSkills
+    .filter((s) => gradeNumber(s.grade_band) > gradeNumber(gradeBand))
+    .sort((a, b) => gradeNumber(a.grade_band) - gradeNumber(b.grade_band) || bySortOrder(a, b));
 
   const queue: Recommendation[] = [];
   const queued = new Set<string>();
@@ -102,13 +108,16 @@ export function recommendQueue(
     Learning: 2,
   };
 
+  const dist = (s: Skill) => Math.abs(gradeNumber(s.grade_band) - gradeNumber(gradeBand));
   const addFrom = (pool: Skill[], bandLabel: string) => {
     // 1. Finish what's started.
     pool
       .filter((s) => IN_PROGRESS_LEVELS.includes(levelOf(s)))
       .sort(
         (a, b) =>
-          (closeness[levelOf(a)] ?? 9) - (closeness[levelOf(b)] ?? 9) || bySortOrder(a, b),
+          dist(a) - dist(b) ||
+          (closeness[levelOf(a)] ?? 9) - (closeness[levelOf(b)] ?? 9) ||
+          bySortOrder(a, b),
       )
       .forEach((s) =>
         push(
@@ -127,7 +136,7 @@ export function recommendQueue(
           !s.prerequisite_skill_id ||
           levelBySkillId.get(s.prerequisite_skill_id) === 'Mastered',
       )
-      .sort(bySortOrder)
+      .sort((a, b) => dist(a) - dist(b) || bySortOrder(a, b))
       .forEach((s) =>
         push(
           s,
@@ -140,13 +149,22 @@ export function recommendQueue(
     // 3. Anything else not introduced yet, in catalog order.
     pool
       .filter((s) => levelOf(s) === 'Not Introduced')
-      .sort(bySortOrder)
+      .sort((a, b) => dist(a) - dist(b) || bySortOrder(a, b))
       .forEach((s) => push(s, `Next in the ${bandLabel} ${subject} path.`));
   };
 
   addFrom(atGrade, gradeBand);
-  if (queue.length === 0) addFrom(earlier, 'review');
-  if (queue.length === 0) addFrom(later, 'stretch');
+  // Fallback stays within ONE nearest grade band — filling a 5-slot queue
+  // across every earlier grade served Kindergarten work to Grade 3+
+  // students who had mastered their grade (Dec 18 audit).
+  if (queue.length === 0 && earlier.length > 0) {
+    const nearest = gradeNumber(earlier[0].grade_band);
+    addFrom(earlier.filter((x) => gradeNumber(x.grade_band) === nearest), 'review');
+  }
+  if (queue.length === 0 && later.length > 0) {
+    const nearest = gradeNumber(later[0].grade_band);
+    addFrom(later.filter((x) => gradeNumber(x.grade_band) === nearest), 'stretch');
+  }
 
   return queue;
 }

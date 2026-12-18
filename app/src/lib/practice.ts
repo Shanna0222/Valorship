@@ -6,7 +6,8 @@ import { movementStep } from './movement';
 
 /* ---------------------------------------------------------------------------
    Workbook practice generator.
-   Builds a 10-question practice set for any catalog skill, with answer
+   Builds a grade-scaled practice set for any catalog skill (higher grade =
+   more questions, Shanna Dec 18), with answer
    input tools: typed numbers (number-pad friendly), typed words, and
    multiple choice. Math is procedural and grade-scaled; Reading/Language
    Arts, Science, and Social Studies draw from built-in banks keyed by
@@ -39,6 +40,24 @@ export interface PracticeQuestion {
   explanation: string;
   /** Picture example shown above the prompt (e.g. the map to read). */
   visual?: LessonVisualSpec;
+}
+
+/* Grade-scaled question counts (Shanna, Dec 18: higher grade = more
+   questions to answer). Kindergarten counts as grade 0. */
+export function practiceCountForGrade(grade: number): number {
+  if (grade <= 2) return 8;
+  if (grade <= 5) return 10;
+  if (grade <= 8) return 15;
+  return 20;
+}
+
+export function practiceCountForSkill(skill: Skill): number {
+  return practiceCountForGrade(gradeNumber(skill.grade_band));
+}
+
+/** Friday Test total target across subjects: double the workbook count. */
+export function fridayTestCountForGrade(grade: number): number {
+  return practiceCountForGrade(grade) * 2;
 }
 
 /* Small random helpers ----------------------------------------------------- */
@@ -137,6 +156,10 @@ function frac(numerator: number, denominator: number): string {
   return `${numerator}⁄${denominator}`;
 }
 
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
 /** Check a typed/selected answer. Numbers allow tolerance; words ignore case. */
 export function checkAnswer(question: PracticeQuestion, input: string): boolean {
   const raw = input.trim();
@@ -174,14 +197,28 @@ function addRange(grade: number): number {
   return 100000;
 }
 
-function mathCounting(grade: number): PracticeQuestion {
-  const max = grade <= 0 ? 10 : grade === 1 ? 50 : 120;
-  const start = randInt(2, max);
-  const step = pick([1, 1, 2, 5, 10]);
+function mathCounting(grade: number, cap?: number): PracticeQuestion {
+  const max = cap ?? (grade <= 0 ? 10 : grade === 1 ? 50 : 120);
+  const step = grade <= 0 ? 1 : pick([1, 1, 2, 5, 10]);
+  const start = randInt(1, Math.max(2, max - step * 3));
   const seq = [start, start + step, start + step * 2];
   const answer = start + step * 3;
+  if (grade <= 1 && Math.random() < 0.35) {
+    const n = randInt(0, Math.min(max, 10));
+    const dots = n === 0 ? '(empty set)' : '● '.repeat(n).trim();
+    if (Math.random() < 0.5) {
+      return choiceQ(`Which numeral matches this set?\n${dots}`, String(n),
+        [String(n + 1), String(Math.max(0, n - 1)), String(n + 2)],
+        'Count the dots, then find that numeral.',
+        `There are ${n} dots, so the numeral is ${n}.`);
+    }
+    return choiceQ(`Which set shows ${n}?`, dots,
+      ['● '.repeat(n + 1).trim(), n > 0 ? '● '.repeat(n - 1).trim() : '● ●', '● '.repeat(n + 2).trim()],
+      'Count each set and match the numeral.',
+      `The set with ${n} dots matches the numeral ${n}.`);
+  }
   if (Math.random() < 0.4) {
-    const n = randInt(3, grade <= 0 ? 10 : 20);
+    const n = randInt(2, Math.min(max, grade <= 0 ? 10 : 20));
     const dots = '● '.repeat(n).trim();
     return numberQ(
       `Count the dots. How many are there?\n${dots}`,
@@ -202,14 +239,15 @@ function mathAddSub(grade: number, within?: number): PracticeQuestion {
   const max = within ?? addRange(grade);
   const add = Math.random() < 0.55;
   if (add) {
-    const a = randInt(2, max);
-    const b = randInt(2, Math.max(3, Math.min(max, max - a + randInt(0, 50))));
+    // "Within N" means the sum stays within N (Grade 1 within 10/20).
+    const a = randInt(1, Math.max(2, max - 1));
+    const b = randInt(1, Math.max(1, max - a));
     const sum = a + b;
     if (Math.random() < 0.3) {
       const name = pick(NAMES);
       const obj = pick(OBJECTS);
       return numberQ(
-        `${name} has ${formatNumber(a)} ${obj}. ${name} gets ${formatNumber(b)} more. How many ${obj} does ${name} have now?`,
+        grade >= 4 ? `A score starts at ${formatNumber(a)} points and increases by ${formatNumber(b)} points. What is the new score?` : `${name} has ${formatNumber(a)} ${obj}. ${name} gets ${formatNumber(b)} more. How many ${obj} does ${name} have now?`,
         sum,
         'This is an addition problem — put the two amounts together.',
         `${formatNumber(a)} + ${formatNumber(b)} = ${formatNumber(sum)}.`,
@@ -222,14 +260,14 @@ function mathAddSub(grade: number, within?: number): PracticeQuestion {
       `${formatNumber(a)} + ${formatNumber(b)} = ${formatNumber(sum)}.`,
     );
   }
-  const a = randInt(5, max);
-  const b = randInt(2, a - 1);
+  const a = randInt(3, max);
+  const b = randInt(1, a - 1);
   const diff = a - b;
   if (Math.random() < 0.3) {
     const name = pick(NAMES);
     const obj = pick(OBJECTS);
     return numberQ(
-      `${name} had ${formatNumber(a)} ${obj} and gave away ${formatNumber(b)}. How many are left?`,
+      grade >= 4 ? `A budget of $${formatNumber(a)} has $${formatNumber(b)} spent. How many dollars remain?` : `${name} had ${formatNumber(a)} ${obj} and gave away ${formatNumber(b)}. How many are left?`,
       diff,
       'This is subtraction — start with the bigger number and take away.',
       `${formatNumber(a)} − ${formatNumber(b)} = ${formatNumber(diff)}.`,
@@ -244,16 +282,27 @@ function mathAddSub(grade: number, within?: number): PracticeQuestion {
 }
 
 function mathMultiply(grade: number): PracticeQuestion {
+  // Grade 2 = repeated addition (no × facts yet); Grade 3 facts to 10×10;
+  // Grade 4 one-digit × multi-digit and 2-digit × 2-digit; Grade 5+ larger.
+  if (grade <= 2) {
+    const groups = randInt(2, 5); const each = randInt(2, 5);
+    return numberQ(
+      `There are ${groups} groups with ${each} in each group. Write it as repeated addition in your head: what is the total?`,
+      groups * each,
+      `Add ${each} a total of ${groups} times.`,
+      `${Array(groups).fill(each).join(' + ')} = ${groups * each}.`,
+    );
+  }
   const big = grade >= 5;
-  const a = big ? randInt(12, 99) : randInt(2, grade >= 4 ? 12 : 10);
-  const b = big ? randInt(3, 9) : randInt(2, 10);
+  const a = grade === 4 ? (Math.random() < 0.5 ? randInt(111, 4999) : randInt(12, 99)) : big ? randInt(12, 99) : randInt(2, 10);
+  const b = grade === 4 && a > 99 ? randInt(2, 9) : grade === 4 ? randInt(11, 49) : big ? randInt(3, 9) : randInt(2, 10);
   const product = a * b;
   const style = Math.random();
   if (style < 0.3) {
     const name = pick(NAMES);
     const obj = pick(OBJECTS);
     return numberQ(
-      `${name} has ${a} bags with ${b} ${obj} in each bag. How many ${obj} in all?`,
+      grade >= 6 ? `A shipment has ${a} boxes with ${b} units in each box. How many units in all?` : `${name} has ${a} bags with ${b} ${obj} in each bag. How many ${obj} in all?`,
       product,
       `${a} equal groups of ${b} means ${a} × ${b}.`,
       `${a} × ${b} = ${formatNumber(product)}.`,
@@ -277,6 +326,17 @@ function mathMultiply(grade: number): PracticeQuestion {
 }
 
 function mathDivide(grade: number): PracticeQuestion {
+  if (grade === 4 && Math.random() < 0.6) {
+    // Division with remainders: up to 4-digit ÷ 1-digit.
+    const d = randInt(2, 9); const quot = randInt(21, 499); const rem = randInt(1, d - 1);
+    const dividend = d * quot + rem;
+    return numberQ(
+      `${formatNumber(dividend)} ÷ ${d} = ? Type the quotient (the whole-number part).`,
+      quot,
+      `Divide step by step; the remainder will be ${rem}.`,
+      `${formatNumber(dividend)} ÷ ${d} = ${quot} remainder ${rem}, because ${d} × ${quot} = ${formatNumber(d * quot)} and ${formatNumber(dividend)} − ${formatNumber(d * quot)} = ${rem}.`,
+    );
+  }
   const divisor = randInt(2, grade >= 5 ? 12 : 10);
   const quotient = randInt(2, grade >= 5 ? 25 : 12);
   const dividend = divisor * quotient;
@@ -284,7 +344,7 @@ function mathDivide(grade: number): PracticeQuestion {
     const name = pick(NAMES);
     const obj = pick(OBJECTS);
     return numberQ(
-      `${name} shares ${dividend} ${obj} equally among ${divisor} friends. How many ${obj} does each friend get?`,
+      grade >= 6 ? `${formatNumber(dividend)} units are split equally into ${divisor} groups. How many units are in each group?` : `${name} shares ${dividend} ${obj} equally among ${divisor} friends. How many ${obj} does each friend get?`,
       quotient,
       `Equal sharing is division: ${dividend} ÷ ${divisor}. Ask “${divisor} × ? = ${dividend}”.`,
       `${dividend} ÷ ${divisor} = ${quotient}, because ${divisor} × ${quotient} = ${dividend}.`,
@@ -298,7 +358,65 @@ function mathDivide(grade: number): PracticeQuestion {
   );
 }
 
-function mathFraction(grade: number): PracticeQuestion {
+function mathFraction(grade: number, equivalenceOnly = false): PracticeQuestion {
+  // Operations at level: G4 add/sub like denominators; G5 unlike + multiply
+  // + divide unit fractions; G6 divide fractions. Younger = represent/compare.
+  if (grade >= 4 && !equivalenceOnly) {
+    const den = pick([4, 5, 6, 8, 10, 12]);
+    const a = randInt(1, den - 1); const b = randInt(1, den - 1);
+    const style = Math.random();
+    if (grade === 4 && style < 0.55) {
+      const add = a + b < den * 2 && Math.random() < 0.6;
+      const num = add ? a + b : Math.abs(a - b) || 1;
+      return choiceQ(
+        `${frac(a, den)} ${add ? '+' : '−'} ${frac(add ? b : Math.min(a, b), den)} = ?`,
+        frac(num, den),
+        [frac(num, den * 2), frac(num + 1, den), frac(Math.max(1, num - 1), den)],
+        'Same denominator: add or subtract the numerators only.',
+        `The denominator stays ${den}; the numerator becomes ${num}, so the answer is ${frac(num, den)}.`,
+      );
+    }
+    if (grade >= 5 && style < 0.35) {
+      const d2 = pick([2, 3, 4, 5, 6].filter((d) => d !== den));
+      const lcm = (den * d2) / gcd(den, d2);
+      const num = a * (lcm / den) + b * (lcm / d2);
+      return choiceQ(
+        `${frac(a, den)} + ${frac(b, d2)} = ? (not simplified)`,
+        frac(num, lcm),
+        [frac(a + b, den + d2), frac(num, den * d2 === lcm ? lcm + den : den * d2), frac(a + b, lcm)],
+        `Rewrite both with denominator ${lcm}, then add numerators.`,
+        `${frac(a, den)} = ${frac(a * (lcm / den), lcm)} and ${frac(b, d2)} = ${frac(b * (lcm / d2), lcm)}, so the sum is ${frac(num, lcm)}.`,
+      );
+    }
+    if (grade >= 5 && style < 0.65) {
+      return choiceQ(
+        `${frac(a, den)} × ${frac(b, den)} = ? (not simplified)`,
+        frac(a * b, den * den),
+        [frac(a * b, den), frac(a + b, den * den), frac(a * b, den + den)],
+        'Multiply numerators together and denominators together.',
+        `${a} × ${b} = ${a * b} and ${den} × ${den} = ${den * den}, so the product is ${frac(a * b, den * den)}.`,
+      );
+    }
+    if (grade >= 5) {
+      const whole = randInt(2, 9);
+      if (grade >= 6 && Math.random() < 0.5) {
+        return choiceQ(
+          `${frac(a, den)} ÷ ${frac(1, whole)} = ?`,
+          frac(a * whole, den),
+          [frac(a, den * whole), frac(whole, a * den), frac(a * whole, den * whole)],
+          'Dividing by a fraction means multiplying by its reciprocal.',
+          `${frac(a, den)} × ${whole} = ${frac(a * whole, den)}.`,
+        );
+      }
+      return choiceQ(
+        `What is ${whole} ÷ ${frac(1, den)}?`,
+        String(whole * den),
+        [String(whole + den), String(den), String(Math.max(1, whole * den - den))],
+        `Each whole contains ${den} pieces of size ${frac(1, den)}.`,
+        `${whole} wholes × ${den} pieces each = ${whole * den}.`,
+      );
+    }
+  }
   const style = Math.random();
   const den = pick([2, 3, 4, 5, 6, 8, 10]);
   const num = randInt(1, den - 1);
@@ -344,6 +462,23 @@ function mathFraction(grade: number): PracticeQuestion {
 }
 
 function mathDecimal(grade: number): PracticeQuestion {
+  if (grade >= 5 && Math.random() < 0.55) {
+    // Decimal multiplication/division (G5) and multi-digit decimal ops (G6).
+    if (Math.random() < 0.5) {
+      const a = randInt(11, 99) / 10; const b = randInt(2, 9);
+      const prod = Math.round(a * b * 10) / 10;
+      return numberQ(`${a.toFixed(1)} × ${b} = ?`, prod,
+        'Multiply as whole numbers, then place the decimal point.',
+        `${Math.round(a * 10)} × ${b} = ${Math.round(a * 10) * b}, so ${a.toFixed(1)} × ${b} = ${prod.toFixed(1)}.`,
+        { tolerance: 0.001 });
+    }
+    const divisor = randInt(2, 9); const quot = randInt(11, 99) / 10;
+    const dividend = Math.round(divisor * quot * 10) / 10;
+    return numberQ(`${dividend.toFixed(1)} ÷ ${divisor} = ?`, quot,
+      'Divide as whole numbers, keeping the decimal point lined up.',
+      `${dividend.toFixed(1)} ÷ ${divisor} = ${quot.toFixed(1)}, because ${divisor} × ${quot.toFixed(1)} = ${dividend.toFixed(1)}.`,
+      { tolerance: 0.001 });
+  }
   const style = Math.random();
   if (style < 0.4) {
     const a = randInt(11, 999) / 10;
@@ -392,7 +527,18 @@ function mathDecimal(grade: number): PracticeQuestion {
 }
 
 function mathPlaceValue(grade: number): PracticeQuestion {
-  const digits = grade <= 2 ? 3 : grade <= 4 ? 4 : 6;
+  if (grade >= 5 && Math.random() < 0.5) {
+    const base = pick([3, 4, 6, 7, 8, 9, 12, 25]); const power = randInt(1, 3);
+    const mult = Math.random() < 0.6;
+    return mult
+      ? numberQ(`What is ${base} × 10^${power}?`, base * 10 ** power,
+          'Each power of ten shifts every digit one place left.',
+          `${base} × ${formatNumber(10 ** power)} = ${formatNumber(base * 10 ** power)}.`)
+      : numberQ(`What is ${formatNumber(base * 10 ** power)} ÷ 10^${power}?`, base,
+          'Dividing by a power of ten shifts every digit one place right.',
+          `${formatNumber(base * 10 ** power)} ÷ ${formatNumber(10 ** power)} = ${base}.`);
+  }
+  const digits = grade <= 1 ? 2 : grade === 2 ? 3 : grade === 3 ? 4 : grade === 4 ? 6 : 6;
   const n = randInt(10 ** (digits - 1), 10 ** digits - 1);
   const style = Math.random();
   if (style < 0.4) {
@@ -406,11 +552,11 @@ function mathPlaceValue(grade: number): PracticeQuestion {
       `The ${places[idx]} digit of ${formatNumber(n)} is ${digit}.`,
     );
   }
-  if (style < 0.7) {
-    const to = pick([10, 100]);
+  if (style < 0.7 && grade >= 3) {
+    const to = pick(grade >= 4 ? [10, 100, 1000] : [10, 100]);
     const rounded = Math.round(n / to) * to;
     return numberQ(
-      `Round ${formatNumber(n)} to the nearest ${to}.`,
+      `Round ${formatNumber(n)} to the nearest ${formatNumber(to)}.`,
       rounded,
       `Look at the digit just right of the ${to === 10 ? 'tens' : 'hundreds'} place. 5 or more rounds up.`,
       `${formatNumber(n)} rounded to the nearest ${to} is ${formatNumber(rounded)}.`,
@@ -427,7 +573,22 @@ function mathPlaceValue(grade: number): PracticeQuestion {
   );
 }
 
-function mathTime(): PracticeQuestion {
+function mathTime(grade = 3): PracticeQuestion {
+  if (grade <= 2) {
+    // G1: hour/half hour. G2: nearest five minutes. No elapsed-time algebra.
+    const hour = randInt(1, 12);
+    const minute = grade <= 1 ? pick([0, 30]) : pick([0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
+    const fmt = (h: number, m: number) => `${h}:${String(m).padStart(2, '0')}`;
+    const wrong = [fmt(hour, (minute + 30) % 60), fmt(hour === 12 ? 1 : hour + 1, minute), fmt(hour === 1 ? 12 : hour - 1, minute)];
+    return choiceQ(
+      grade <= 1
+        ? `The short hand points at ${hour} and the long hand points ${minute === 0 ? 'straight up at 12' : 'straight down at 6'}. What time is it?`
+        : `The short hand is just past ${hour} and the long hand points at ${minute === 0 ? 12 : minute / 5}. What time is it?`,
+      fmt(hour, minute), wrong,
+      'Short hand = hour. Long hand = minutes (count by fives).',
+      `The clock shows ${fmt(hour, minute)}.`,
+    );
+  }
   const hour = randInt(1, 12);
   const minute = pick([0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
   const style = Math.random();
@@ -507,7 +668,7 @@ function mathGeometry(grade: number): PracticeQuestion {
       `A ${shape} has ${sides} sides. ${why}`,
     );
   }
-  if (style < 0.6) {
+  if (style < 0.6 && grade >= 3) {
     const l = randInt(3, grade >= 4 ? 15 : 9);
     const w = randInt(2, 9);
     if (Math.random() < 0.5) {
@@ -538,9 +699,23 @@ function mathGeometry(grade: number): PracticeQuestion {
       `${angle}° is a${kind === 'acute' || kind === 'obtuse' ? 'n' : ''} ${kind} angle.`,
     );
   }
+  if (grade <= 2 && Math.random() < 0.45) {
+    const shape = pick(['circle', 'square', 'rectangle']);
+    if (Math.random() < 0.5) {
+      return choiceQ(
+        `A ${shape} is split into 2 equal parts. What is each part called?`,
+        'one half', ['one third', 'one fourth', 'the whole'],
+        'Two equal parts are halves.',
+        `Each of the 2 equal parts of the ${shape} is one half.`);
+    }
+    const corners = shape === 'circle' ? 0 : 4;
+    return numberQ(`How many corners does a ${shape} have?`, corners,
+      'Corners are where straight sides meet.',
+      `A ${shape} has ${corners} corners.`);
+  }
   const facts: Array<[string, string, string[], string, string]> = [
     ['Which shape has 4 equal sides and 4 right angles?', 'square', ['rectangle', 'rhombus', 'trapezoid'], 'All sides equal AND square corners.', 'A square has 4 equal sides and 4 right angles.'],
-    ['Which shape has exactly one pair of parallel sides?', 'trapezoid', ['square', 'rectangle', 'rhombus'], 'Think of a table-top shape.', 'A trapezoid has exactly one pair of parallel sides.'],
+    ...(grade >= 3 ? [['Which shape has exactly one pair of parallel sides?', 'trapezoid', ['square', 'rectangle', 'rhombus'], 'Think of a table-top shape.', 'A trapezoid has exactly one pair of parallel sides.'] as [string, string, string[], string, string]] : []),
     ['A shape with no straight sides and no corners is a…', 'circle', ['oval is not round', 'triangle', 'hexagon'], 'It rolls smoothly.', 'A circle has no straight sides or corners.'],
   ];
   const [prompt, answer, distractors, hint, explanation] = pick(facts);
@@ -548,6 +723,31 @@ function mathGeometry(grade: number): PracticeQuestion {
 }
 
 function mathAlgebra(grade: number): PracticeQuestion {
+  if (grade <= 5) {
+    // G5 numerical expressions: parentheses and order of operations, no x.
+    const a = randInt(2, 9); const b = randInt(2, 9); const c = randInt(2, 6);
+    if (Math.random() < 0.5) {
+      return numberQ(`Evaluate: (${a} + ${b}) × ${c}`, (a + b) * c,
+        'Parentheses first, then multiply.',
+        `(${a} + ${b}) = ${a + b}, and ${a + b} × ${c} = ${(a + b) * c}.`);
+    }
+    return numberQ(`Evaluate: ${a} + ${b} × ${c}`, a + b * c,
+      'Multiply before adding when there are no parentheses.',
+      `${b} × ${c} = ${b * c}, and ${a} + ${b * c} = ${a + b * c}.`);
+  }
+  if (grade >= 7 && Math.random() < 0.55) {
+    // Two-step equations (G7) / variables on both sides (G8).
+    const x = randInt(2, 15); const a = randInt(2, 6); const b = randInt(1, 20);
+    if (grade >= 8 && Math.random() < 0.5) {
+      const c = randInt(1, a - 1);
+      return numberQ(`Solve for x:  ${a}x + ${b} = ${c}x + ${b + (a - c) * x}`, x,
+        'Collect the x terms on one side, then undo the constant.',
+        `Subtract ${c}x and ${b} from both sides: ${a - c}x = ${(a - c) * x}, so x = ${x}.`);
+    }
+    return numberQ(`Solve for x:  ${a}x + ${b} = ${a * x + b}`, x,
+      `Undo the + ${b} first, then undo the × ${a}.`,
+      `${a}x = ${a * x + b} − ${b} = ${a * x}, so x = ${a * x} ÷ ${a} = ${x}.`);
+  }
   const style = Math.random();
   const x = randInt(2, grade >= 7 ? 25 : 12);
   if (style < 0.4) {
@@ -578,7 +778,27 @@ function mathAlgebra(grade: number): PracticeQuestion {
   );
 }
 
-function mathRatioPercent(): PracticeQuestion {
+function mathRatioPercent(grade = 6): PracticeQuestion {
+  if (grade >= 7 && Math.random() < 0.55) {
+    // Percent applications: tax, tip, discount, increase/decrease.
+    const price = pick([20, 40, 50, 60, 80, 100, 120]); const pct = pick([10, 20, 25, 50]);
+    const kind = pick(['discount', 'tax', 'increase'] as const);
+    const change = (price * pct) / 100;
+    if (kind === 'discount') return numberQ(
+      `A $${price} item is ${pct}% off. What is the sale price in dollars?`, price - change,
+      `Find ${pct}% of $${price}, then subtract.`,
+      `${pct}% of $${price} is $${change}, so the sale price is $${price} − $${change} = $${price - change}.`,
+      { unit: 'dollars' });
+    if (kind === 'tax') return numberQ(
+      `A $${price} purchase has ${pct}% tax added. What is the total in dollars?`, price + change,
+      `Find ${pct}% of $${price}, then add.`,
+      `${pct}% of $${price} is $${change}, so the total is $${price} + $${change} = $${price + change}.`,
+      { unit: 'dollars' });
+    return numberQ(
+      `A value of ${price} increases by ${pct}%. What is the new value?`, price + change,
+      `Find ${pct}% of ${price}, then add it on.`,
+      `${pct}% of ${price} is ${change}, so the new value is ${price} + ${change} = ${price + change}.`);
+  }
   const style = Math.random();
   if (style < 0.5) {
     const pct = pick([10, 20, 25, 50, 75]);
@@ -627,6 +847,20 @@ function mathStats(): PracticeQuestion {
 }
 
 function mathPattern(grade: number): PracticeQuestion {
+  if (grade >= 4 && Math.random() < 0.6) {
+    const n = pick([12, 16, 18, 20, 24, 30, 36]);
+    const factors = Array.from({ length: n }, (_, i) => i + 1).filter((d) => n % d === 0);
+    if (Math.random() < 0.5) {
+      const f = pick(factors.filter((d) => d > 1 && d < n));
+      return numberQ(`One factor pair of ${n} is ${f} × ___. What is the missing factor?`, n / f,
+        `Ask: ${f} × what equals ${n}?`, `${f} × ${n / f} = ${n}, so the missing factor is ${n / f}.`);
+    }
+    const prime = pick([7, 11, 13, 17, 19, 23]);
+    const composite = pick([9, 15, 21, 25, 27, 33]);
+    return choiceQ('Which number is prime?', String(prime), [String(composite), String(composite + 1), String(prime * 2)],
+      'A prime number has exactly two factors: 1 and itself.',
+      `${prime} is prime — its only factors are 1 and ${prime}.`);
+  }
   const start = randInt(2, 12);
   const step = pick([2, 3, 4, 5, 10]);
   const seq = [start, start + step, start + step * 2, start + step * 3];
@@ -639,7 +873,8 @@ function mathPattern(grade: number): PracticeQuestion {
   void grade;
 }
 
-function mathWordProblem(grade: number): PracticeQuestion {
+function mathWordProblem(grade: number, within?: number): PracticeQuestion {
+  if (grade <= 2) return mathAddSub(grade, within ?? (grade <= 1 ? 20 : 100));
   const kind = pick(['multiply', 'divide', 'add', 'subtract', 'two-step'] as const);
   if (kind === 'multiply') return mathMultiply(grade);
   if (kind === 'divide') return mathDivide(grade);
@@ -659,6 +894,334 @@ function mathWordProblem(grade: number): PracticeQuestion {
   return mathAddSub(grade);
 }
 
+
+/* ---- Grade-banded generators added in the Dec 18 all-grades audit ---- */
+
+/** G2 picture/bar graphs: read values, compare — not mean/median. */
+function mathGraphYoung(): PracticeQuestion {
+  const a = randInt(3, 12); const b = randInt(3, 12); const c = randInt(3, 12);
+  const passage = `Favorite fruit votes — Apples: ${a}, Bananas: ${b}, Grapes: ${c}.`;
+  const style = Math.random();
+  if (style < 0.4) {
+    const most = Math.max(a, b, c);
+    const name = most === a ? 'Apples' : most === b ? 'Bananas' : 'Grapes';
+    return choiceQ('Which fruit got the most votes?', name,
+      ['Apples', 'Bananas', 'Grapes'].filter((x) => x !== name),
+      'Compare the three numbers; the biggest bar wins.',
+      `${name} has ${most} votes, the most.`, passage);
+  }
+  if (style < 0.7) {
+    return { ...numberQ('How many more votes did Apples get than Grapes? (If Grapes got more, type how many more Grapes got.)',
+      Math.abs(a - c), 'Subtract the smaller number from the bigger number.',
+      `|${a} − ${c}| = ${Math.abs(a - c)} more votes.`), passage };
+  }
+  if (style < 0.85) {
+    const pairs: Array<[string, number, string, number]> = [['Apples', a, 'Bananas', b], ['Bananas', b, 'Grapes', c], ['Grapes', c, 'Apples', a]];
+    const [n1, v1, n2, v2] = pick(pairs);
+    return { ...numberQ(`How many votes did ${n1} and ${n2} get together?`, v1 + v2,
+      'Add the two bars together.', `${v1} + ${v2} = ${v1 + v2} votes.`), passage };
+  }
+  return { ...numberQ('How many votes were there in all?', a + b + c,
+    'Add all three bars together.', `${a} + ${b} + ${c} = ${a + b + c} votes.`), passage };
+}
+
+/** G1–G2 measurement: compare lengths, same-size units. */
+function mathMeasureYoung(grade: number): PracticeQuestion {
+  const a = randInt(3, grade <= 1 ? 10 : 24); const b = randInt(3, grade <= 1 ? 10 : 24);
+  if (a === b) return mathMeasureYoung(grade);
+  if (Math.random() < 0.5) {
+    return numberQ(
+      `A ribbon is ${a} cubes long. A string is ${b} cubes long. How many cubes longer is the longer one?`,
+      Math.abs(a - b), 'Subtract the shorter length from the longer length.',
+      `${Math.max(a, b)} − ${Math.min(a, b)} = ${Math.abs(a - b)} cubes longer.`,
+      { unit: 'cubes' });
+  }
+  const unit = grade <= 1 ? 'cubes' : pick(['inches', 'centimeters']);
+  return numberQ(
+    `You measure a book with ${unit} placed end to end with no gaps. You count ${a} ${unit}. How long is the book?`,
+    a, 'Count the same-size units from one end to the other.',
+    `The book is ${a} ${unit} long.`, { unit });
+}
+
+/** G5–G6 coordinate plane points. */
+function mathCoordinate(grade: number): PracticeQuestion {
+  const x = randInt(1, 9); const y = randInt(1, 9);
+  if (grade >= 6 && Math.random() < 0.4) {
+    const sx = pick([-1, 1]); const sy = pick([-1, 1]);
+    const quad = sx > 0 && sy > 0 ? 'Quadrant I' : sx < 0 && sy > 0 ? 'Quadrant II' : sx < 0 && sy < 0 ? 'Quadrant III' : 'Quadrant IV';
+    return choiceQ(`In which quadrant is the point (${sx * x}, ${sy * y})?`, quad,
+      ['Quadrant I', 'Quadrant II', 'Quadrant III', 'Quadrant IV'].filter((q) => q !== quad),
+      'Signs decide: (+,+) I, (−,+) II, (−,−) III, (+,−) IV.',
+      `(${sx * x}, ${sy * y}) is in ${quad}.`);
+  }
+  if (Math.random() < 0.5) {
+    return numberQ(`Point A is at (${x}, ${y}). What is its x-coordinate?`, x,
+      'Ordered pairs are (x, y) — across first, then up.',
+      `In (${x}, ${y}), the x-coordinate is ${x}.`);
+  }
+  return choiceQ(`Starting at the origin, you move right ${x} and up ${y}. Which point do you reach?`,
+    `(${x}, ${y})`, [`(${y}, ${x})`, `(${x}, ${x})`, `(${y}, ${y})`],
+    'Right is x, up is y: (x, y).', `Right ${x}, up ${y} lands on (${x}, ${y}).`);
+}
+
+/** G5–G8 volume / surface area at level. */
+function mathVolume(grade: number): PracticeQuestion {
+  const l = randInt(3, 12); const w = randInt(2, 9); const h = randInt(2, 8);
+  if (grade >= 8 && Math.random() < 0.6) {
+    const r = pick([3, 5, 6, 10]);
+    if (Math.random() < 0.5) {
+      const vol = Math.round((4 / 3) * 3.14 * r ** 3);
+      return numberQ(`Using π ≈ 3.14, what is the approximate volume of a sphere with radius ${r}? (Round to the nearest whole number.)`,
+        vol, 'Volume of a sphere = (4⁄3) × π × r³.',
+        `(4⁄3) × 3.14 × ${r}³ ≈ ${formatNumber(vol)} cubic units.`,
+        { unit: 'cubic units', tolerance: 2 });
+    }
+    const vol = Math.round(3.14 * r * r * h);
+    return numberQ(`Using π ≈ 3.14, what is the approximate volume of a cylinder with radius ${r} and height ${h}? (Round to the nearest whole number.)`,
+      vol, 'Volume of a cylinder = π × r² × height.',
+      `3.14 × ${r}² × ${h} ≈ ${formatNumber(vol)} cubic units.`,
+      { unit: 'cubic units', tolerance: 2 });
+  }
+  if (grade >= 6 && Math.random() < 0.4) {
+    const sa = 2 * (l * w + l * h + w * h);
+    return numberQ(`A rectangular prism is ${l} × ${w} × ${h}. What is its surface area?`, sa,
+      'Add the areas of all six faces: 2(lw + lh + wh).',
+      `2(${l}×${w} + ${l}×${h} + ${w}×${h}) = ${sa} square units.`,
+      { unit: 'square units' });
+  }
+  return numberQ(`A rectangular prism is ${l} units long, ${w} units wide, and ${h} units tall. What is its volume?`,
+    l * w * h, 'Volume = length × width × height.',
+    `${l} × ${w} × ${h} = ${l * w * h} cubic units.`, { unit: 'cubic units' });
+}
+
+/** G6–G7 integers and rational-number operations (negatives included). */
+function mathRational(grade: number): PracticeQuestion {
+  const style = Math.random();
+  if (style < 0.35) {
+    const a = randInt(-20, 20); const b = randInt(-20, 20);
+    const add = Math.random() < 0.5;
+    return numberQ(`${a} ${add ? '+' : '−'} (${b}) = ?`, add ? a + b : a - b,
+      'Use a number line: adding a negative moves left; subtracting a negative moves right.',
+      `${a} ${add ? '+' : '−'} (${b}) = ${add ? a + b : a - b}.`);
+  }
+  if (style < 0.6) {
+    const a = randInt(2, 12) * pick([-1, 1]); const b = randInt(2, 9) * pick([-1, 1]);
+    return numberQ(`${a} × (${b}) = ?`, a * b,
+      'Same signs → positive. Different signs → negative.',
+      `${a} × (${b}) = ${a * b}.`);
+  }
+  if (style < 0.8 && grade >= 6) {
+    const n = randInt(-30, -2);
+    return numberQ(`What is the absolute value of ${n}?`, Math.abs(n),
+      'Absolute value is distance from zero — always positive.',
+      `|${n}| = ${Math.abs(n)}.`);
+  }
+  const a = randInt(-15, 15); const b = randInt(-15, 15);
+  if (a === b) return mathRational(grade);
+  return choiceQ('Which number is greater?', String(Math.max(a, b)), [String(Math.min(a, b))],
+    'On a number line, the number farther right is greater. Negatives closer to zero are greater.',
+    `${Math.max(a, b)} is greater than ${Math.min(a, b)}.`);
+}
+
+/** G6 unit rates / G7 proportional relationships. */
+function mathUnitRate(grade: number): PracticeQuestion {
+  const per = randInt(2, 12); const units = randInt(3, 9);
+  if (Math.random() < 0.5) {
+    return numberQ(
+      `${units} pounds of apples cost $${per * units}. What is the unit price in dollars per pound?`,
+      per, 'Unit price = total cost ÷ number of pounds.',
+      `$${per * units} ÷ ${units} = $${per} per pound.`, { unit: 'dollars per pound' });
+  }
+  const hours = randInt(2, 6); const speed = pick([30, 40, 45, 50, 60]);
+  return numberQ(
+    `A car travels ${speed * hours} miles in ${hours} hours at a constant speed. How many miles does it travel in 1 hour?`,
+    speed, 'Unit rate = miles ÷ hours.',
+    `${speed * hours} ÷ ${hours} = ${speed} miles per hour.`, { unit: 'miles per hour' });
+  void grade;
+}
+
+/** G7 probability, G6–G8 data center/spread beyond mean-of-four. */
+function mathProbabilityMiddle(): PracticeQuestion {
+  const red = randInt(2, 6); const blue = randInt(2, 6);
+  const total = red + blue;
+  if (Math.random() < 0.5) {
+    return choiceQ(
+      `A bag has ${red} red marbles and ${blue} blue marbles. What is the probability of drawing a red marble?`,
+      frac(red, total), [frac(blue, total), frac(red, blue), frac(total, red)],
+      'Probability = favorable outcomes ÷ total outcomes.',
+      `${red} red out of ${total} total gives ${frac(red, total)}.`);
+  }
+  return choiceQ(
+    'A coin is flipped twice. What is the probability of heads both times?',
+    frac(1, 4), [frac(1, 2), frac(1, 3), frac(3, 4)],
+    'Compound events: multiply the probabilities. P(H) × P(H).',
+    `${frac(1, 2)} × ${frac(1, 2)} = ${frac(1, 4)}.`);
+}
+
+function mathDataMiddle(grade: number): PracticeQuestion {
+  const nums = Array.from({ length: 5 }, () => randInt(4, 40)).sort((a, b) => a - b);
+  const style = Math.random();
+  if (style < 0.35) {
+    return numberQ(`What is the median of ${nums.join(', ')}?`, nums[2],
+      'The numbers are in order; the median is the middle value.',
+      `The middle value is ${nums[2]}.`);
+  }
+  if (style < 0.6) {
+    return numberQ(`What is the range of ${nums.join(', ')}?`, nums[4] - nums[0],
+      'Range = maximum − minimum.',
+      `${nums[4]} − ${nums[0]} = ${nums[4] - nums[0]}.`);
+  }
+  if (grade >= 7) {
+    return choiceQ(
+      'A random sample of 50 students is surveyed to estimate how all 900 students feel about a new lunch menu. Why use a random sample?',
+      'So every student had an equal chance, making the sample represent the population',
+      ['So only students who like the menu answer', 'Random samples are always exact', 'To avoid asking anyone'],
+      'Representative samples support inferences about the population.',
+      'Random selection makes the sample representative, so results can be generalized.');
+  }
+  const meanNums = [randInt(5, 25), randInt(5, 25), randInt(5, 25), randInt(5, 25)];
+  const sum = meanNums.reduce((x, y) => x + y, 0);
+  const adj = [...meanNums]; adj[3] += (4 - (sum % 4)) % 4;
+  const mean = adj.reduce((x, y) => x + y, 0) / 4;
+  return numberQ(`What is the mean of ${adj.join(', ')}?`, mean,
+    'Mean = sum ÷ count.', `(${adj.join(' + ')}) ÷ 4 = ${mean}.`);
+}
+
+/** G7 scale drawings, circles; G8 transformations/angle relationships. */
+function mathGeometryMiddle(skill: Skill, grade: number): PracticeQuestion {
+  const text = `${skill.name} ${skill.teaching_objective ?? ''}`.toLowerCase();
+  if (hasWords(text, 'pythagorean')) {
+    const a = pick([6, 9, 5, 8, 12]); const b = pick([8, 12, 12, 15, 16]);
+    const c = Math.round(Math.hypot(a, b));
+    if (Math.random() < 0.6) {
+      return numberQ(`A right triangle has legs ${a} and ${b}. What is the hypotenuse?`, c,
+        'Use a² + b² = c².', `${a}² + ${b}² = ${a * a + b * b}, so c = ${c}.`);
+    }
+    return numberQ(`A right triangle has hypotenuse ${c} and one leg ${a}. What is the other leg?`, b,
+      'Rearrange: leg² = hypotenuse² − other leg².',
+      `${c}² − ${a}² = ${c * c - a * a}, and √${c * c - a * a} = ${b}.`);
+  }
+  if (hasWords(text, 'scale')) {
+    const scale = pick([2, 3, 4, 5]); const drawn = randInt(3, 12);
+    return numberQ(
+      `A scale drawing uses 1 inch = ${scale} feet. A wall measures ${drawn} inches on the drawing. How many feet long is the real wall?`,
+      drawn * scale, 'Multiply the drawing length by the scale factor.',
+      `${drawn} × ${scale} = ${drawn * scale} feet.`, { unit: 'feet' });
+  }
+  if (hasWords(text, 'circle', 'circumference')) {
+    if (Math.random() < 0.3) {
+      const d = pick([6, 10, 14, 20, 24]);
+      return numberQ(`A circle has diameter ${d}. What is its radius?`, d / 2,
+        'Radius is half the diameter.', `${d} ÷ 2 = ${d / 2}.`);
+    }
+    if (hasWords(text, 'cross section') && Math.random() < 0.4) {
+      return choiceQ('A cylinder is sliced parallel to its base. What shape is the cross section?',
+        'Circle', ['Rectangle', 'Triangle', 'Trapezoid'],
+        'The slice matches the shape of the base.',
+        'A horizontal slice of a cylinder is a circle, like its base.');
+    }
+    const r = pick([3, 5, 7, 10, 4, 6, 8, 9]);
+    if (Math.random() < 0.5) {
+      const circ = Math.round(2 * 3.14 * r * 100) / 100;
+      return numberQ(`Using π ≈ 3.14, what is the circumference of a circle with radius ${r}?`, circ,
+        'Circumference = 2 × π × radius.', `2 × 3.14 × ${r} = ${circ} units.`,
+        { unit: 'units', tolerance: 0.5 });
+    }
+    const area = Math.round(3.14 * r * r * 100) / 100;
+    return numberQ(`Using π ≈ 3.14, what is the area of a circle with radius ${r}?`, area,
+      'Area = π × radius².', `3.14 × ${r}² = ${area} square units.`,
+      { unit: 'square units', tolerance: 0.5 });
+  }
+  if (hasWords(text, 'transformation', 'congruence', 'similarity', 'reflection', 'rotation', 'translation', 'dilation')) {
+    const variant = Math.random();
+    if (variant < 0.3) {
+      const dx = randInt(2, 8); const dy = randInt(2, 8); const x = randInt(1, 6); const y = randInt(1, 6);
+      return choiceQ(`Point (${x}, ${y}) is translated ${dx} units right and ${dy} units up. What is the image point?`,
+        `(${x + dx}, ${y + dy})`, [`(${x + dy}, ${y + dx})`, `(${x - dx}, ${y + dy})`, `(${x + dx}, ${y - dy})`],
+        'Right adds to x; up adds to y.',
+        `(${x} + ${dx}, ${y} + ${dy}) = (${x + dx}, ${y + dy}).`);
+    }
+    if (variant < 0.55) {
+      const k = pick([2, 3, 4]); const side = randInt(3, 9);
+      return numberQ(`A figure is dilated by scale factor ${k}. A side of length ${side} becomes how long?`,
+        side * k, 'Dilation multiplies every length by the scale factor.',
+        `${side} × ${k} = ${side * k}.`);
+    }
+    if (variant < 0.8) {
+      return choiceQ('Which transformation always produces a figure similar but not necessarily congruent?',
+        'Dilation', ['Reflection', 'Rotation', 'Translation'],
+        'Only dilation changes size while keeping shape.',
+        'Dilations preserve shape (similar) but change size unless the scale factor is 1.');
+    }
+    return choiceQ(
+      'A triangle is flipped over the y-axis. Which transformation is this, and does the image stay congruent?',
+      'Reflection — yes, size and shape are unchanged',
+      ['Dilation — no, it gets bigger', 'Translation — no, it stretches', 'Rotation — yes, but angles change'],
+      'Reflections, rotations, and translations preserve size and shape.',
+      'A flip over a line is a reflection, and reflections produce congruent images.');
+  }
+  if (hasWords(text, 'angle', 'parallel', 'triangle')) {
+    const ang = pick([35, 48, 67, 112, 135]);
+    if (Math.random() < 0.5) {
+      return numberQ(`Two angles are supplementary. One measures ${ang}°. What is the other?`, 180 - ang,
+        'Supplementary angles sum to 180°.', `180 − ${ang} = ${180 - ang}°.`, { unit: 'degrees' });
+    }
+    const b = pick([40, 55, 65, 80]);
+    return numberQ(`Two angles of a triangle measure ${ang > 90 ? 50 : ang}° and ${b}°. What is the third angle?`,
+      180 - (ang > 90 ? 50 : ang) - b,
+      'The angles of a triangle sum to 180°.',
+      `180 − ${ang > 90 ? 50 : ang} − ${b} = ${180 - (ang > 90 ? 50 : ang) - b}°.`, { unit: 'degrees' });
+  }
+  return mathVolume(grade);
+}
+
+/** G8 exponents/scientific notation, functions/slope, systems. */
+function mathExponentMiddle(): PracticeQuestion {
+  const style = Math.random();
+  if (style < 0.4) {
+    const base = pick([2, 3, 5, 10]); const e1 = randInt(2, 5); const e2 = randInt(2, 4);
+    return numberQ(`Simplify: ${base}^${e1} × ${base}^${e2} = ${base}^?  Type the exponent.`, e1 + e2,
+      'Multiplying powers with the same base adds the exponents.',
+      `${base}^${e1} × ${base}^${e2} = ${base}^${e1 + e2}.`);
+  }
+  if (style < 0.7) {
+    const coeff = pick([2.5, 3.2, 4.5, 6.1, 7.8]); const power = randInt(3, 6);
+    return numberQ(`Write ${formatNumber(coeff * 10 ** power)} in scientific notation: ${coeff} × 10^?  Type the exponent.`,
+      power, 'Count how many places the decimal point moves.',
+      `${formatNumber(coeff * 10 ** power)} = ${coeff} × 10^${power}.`);
+  }
+  const n = pick([16, 25, 36, 49, 64, 81, 100, 121, 144]);
+  return numberQ(`What is √${n}?`, Math.sqrt(n),
+    'Ask: what number times itself equals the number under the root?',
+    `√${n} = ${Math.sqrt(n)}, because ${Math.sqrt(n)} × ${Math.sqrt(n)} = ${n}.`);
+}
+
+function mathFunctionMiddle(): PracticeQuestion {
+  const m = randInt(2, 6); const b = randInt(1, 12); const x = randInt(2, 9);
+  const style = Math.random();
+  if (style < 0.4) {
+    return numberQ(`A line has equation y = ${m}x + ${b}. What is its slope?`, m,
+      'In y = mx + b, m is the slope.', `The slope is ${m}.`);
+  }
+  if (style < 0.7) {
+    return numberQ(`If f(x) = ${m}x + ${b}, what is f(${x})?`, m * x + b,
+      `Replace x with ${x} and calculate.`,
+      `f(${x}) = ${m} × ${x} + ${b} = ${m * x + b}.`);
+  }
+  const y1 = m * 1 + b; const y2 = m * 4 + b;
+  return numberQ(`A line passes through (1, ${y1}) and (4, ${y2}). What is its slope?`, m,
+    'Slope = change in y ÷ change in x.',
+    `(${y2} − ${y1}) ÷ (4 − 1) = ${m * 3} ÷ 3 = ${m}.`);
+}
+
+function mathSystemsMiddle(): PracticeQuestion {
+  const x = randInt(2, 12); const y = randInt(1, 10);
+  return numberQ(
+    `Solve the system: x + y = ${x + y} and x − y = ${x - y}. What is x?`, x,
+    'Add the equations to eliminate y.',
+    `Adding gives 2x = ${2 * x}, so x = ${x} (and y = ${y}).`);
+}
+
 /**
  * Grades 9–12 math practice (Dec 18 fix). The old routing sent Grade 12
  * statistics students to rectangle area, angle kinds, and mean-of-four —
@@ -670,13 +1233,23 @@ function mathAdvanced(skill: Skill): PracticeQuestion {
   const has = (...words: string[]) => hasWords(text, ...words);
   const gens: Array<() => PracticeQuestion> = [];
 
-  const sampling = () => choiceQ(
-    'A survey about school lunch quality is given only to students in the cooking club. What is the main statistical problem?',
-    'Selection bias — the sample does not represent all students',
-    ['The sample is a census', 'Random sampling was used', 'The question is an experiment'],
-    'Who had a chance to be selected, and who did not?',
-    'Cooking-club members are not representative of the whole school, so results cannot generalize — selection bias.',
-  );
+  const sampling = () => {
+    const [topic, group, pop] = pick([
+      ['school lunch quality', 'students in the cooking club', 'all students'],
+      ['favorite school sport', 'members of the football team', 'all students'],
+      ['library hours', 'students who visit the library every day', 'all students'],
+      ['town park improvements', 'people at the Saturday farmers market', 'all town residents'],
+      ['bus route changes', 'riders on one morning route', 'all bus riders'],
+      ['school start times', 'students in first-period athletics', 'all students'],
+    ] as const);
+    return choiceQ(
+      `A survey about ${topic} is given only to ${group}. What is the main statistical problem?`,
+      `Selection bias — the sample does not represent ${pop}`,
+      ['The sample is a census', 'Random sampling was used', 'The question is an experiment'],
+      'Who had a chance to be selected, and who did not?',
+      `${group} are not representative of ${pop}, so results cannot generalize — selection bias.`,
+    );
+  };
   const conditional = () => {
     const a = pick([20, 25, 40, 50]); const b = pick([10, 20, 25]);
     return numberQ(
@@ -696,15 +1269,20 @@ function mathAdvanced(skill: Skill): PracticeQuestion {
       `${n} × ${p}% = ${(n * p) / 100} expected successes.`,
     );
   };
-  const normal = () => choiceQ(
-    'Scores are approximately normal with mean 70 and standard deviation 10. About what percent of scores fall between 60 and 80?',
-    'About 68%',
-    ['About 50%', 'About 95%', 'About 99.7%'],
-    '60 and 80 are one standard deviation below and above the mean.',
-    'The empirical rule: about 68% lies within 1 standard deviation of the mean.',
-  );
+  const normal = () => {
+    const mean = pick([50, 60, 70, 80, 100]);
+    const sd = pick([5, 10, 15]);
+    const k = pick([1, 2]);
+    return choiceQ(
+      `Scores are approximately normal with mean ${mean} and standard deviation ${sd}. About what percent of scores fall between ${mean - k * sd} and ${mean + k * sd}?`,
+      k === 1 ? 'About 68%' : 'About 95%',
+      ['About 50%', k === 1 ? 'About 95%' : 'About 68%', 'About 99.7%'],
+      `${mean - k * sd} and ${mean + k * sd} are ${k} standard deviation${k > 1 ? 's' : ''} below and above the mean.`,
+      `The empirical rule: about ${k === 1 ? 68 : 95}% lies within ${k} standard deviation${k > 1 ? 's' : ''} of the mean.`,
+    );
+  };
   const inference = () => {
-    const est = pick([42, 55, 63]); const margin = pick([3, 4, 5]);
+    const est = randInt(35, 75); const margin = pick([2, 3, 4, 5, 6]);
     return choiceQ(
       `A poll estimates support at ${est}% with a margin of error of ±${margin} percentage points. Which interval is the confidence interval?`,
       `${est - margin}% to ${est + margin}%`,
@@ -759,13 +1337,16 @@ function mathAdvanced(skill: Skill): PracticeQuestion {
       `Adding gives 2x = ${2 * x}, so x = ${x} (and y = ${y}).`,
     );
   };
-  const trig = () => choiceQ(
-    'In a right triangle, the side opposite a 30° angle is 5 units and the hypotenuse is 10 units. What is sin(30°)?',
-    '0.5',
-    ['2', '√3 ÷ 2', '5'],
-    'Sine = opposite ÷ hypotenuse.',
-    'sin(30°) = 5 ÷ 10 = 0.5.',
-  );
+  const trig = () => {
+    const hyp = pick([10, 12, 14, 16, 20]);
+    return choiceQ(
+      `In a right triangle, the side opposite a 30° angle is ${hyp / 2} units and the hypotenuse is ${hyp} units. What is sin(30°)?`,
+      '0.5',
+      ['2', '√3 ÷ 2', `${hyp / 2}`],
+      'Sine = opposite ÷ hypotenuse.',
+      `sin(30°) = ${hyp / 2} ÷ ${hyp} = 0.5.`,
+    );
+  };
   const rate = () => {
     const t1 = randInt(1, 4); const t2 = t1 + pick([2, 4, 5]);
     const v1 = randInt(10, 40); const rateV = pick([3, 4, 5, 6]);
@@ -787,14 +1368,125 @@ function mathAdvanced(skill: Skill): PracticeQuestion {
       `√(${a}² + ${b}²) = √${a * a + b * b} = ${mag}.`,
     );
   };
-  const modeling = () => choiceQ(
-    'A model predicts a town population will keep doubling every 10 years forever. What is the strongest critique?',
-    'Unbounded exponential growth ignores carrying capacity and changing conditions',
-    ['The model uses numbers', 'Doubling is always linear', 'Population cannot be modeled'],
-    'What real-world limit does the model leave out?',
-    'Real populations face resource limits; an unchecked exponential model eventually becomes unrealistic.',
-  );
+  const parallelAngles = () => {
+    const ang = pick([38, 48, 57, 67, 74, 83, 96, 112, 125, 138, 149, 162]);
+    if (Math.random() < 0.4) {
+      return numberQ(
+        `Two parallel lines are cut by a transversal. One angle measures ${ang}°. What is the measure of its corresponding angle?`,
+        ang,
+        'Corresponding angles formed by parallel lines are congruent.',
+        `Corresponding angles are equal, so the measure is ${ang}°.`, { unit: 'degrees' });
+    }
+    return numberQ(
+      `Two parallel lines are cut by a transversal. One angle measures ${ang}°. What is the measure of its supplementary same-side interior angle?`,
+      180 - ang,
+      'Same-side interior angles formed by parallel lines are supplementary.',
+      `180 − ${ang} = ${180 - ang}°.`, { unit: 'degrees' });
+  };
+  const congruence = () => pick([
+    () => choiceQ(
+      'Two triangles have two pairs of congruent sides and the included angles congruent. Which criterion proves them congruent?',
+      'SAS (Side-Angle-Side)', ['SSA', 'AAA', 'HL without a right angle'],
+      'The angle must be between the two sides.',
+      'Two sides and the included angle is SAS.'),
+    () => choiceQ(
+      'Two triangles have all three pairs of corresponding sides congruent. Which criterion proves them congruent?',
+      'SSS (Side-Side-Side)', ['AAA', 'SSA', 'SAS without the included angle'],
+      'Three sides determine a triangle completely.',
+      'Three congruent side pairs is SSS.'),
+    () => choiceQ(
+      'Two triangles have two pairs of congruent angles and the included sides congruent. Which criterion proves them congruent?',
+      'ASA (Angle-Side-Angle)', ['AAA', 'SSA', 'HL'],
+      'The side must be between the two angles.',
+      'Two angles and the included side is ASA.'),
+    () => choiceQ(
+      'In two right triangles, the hypotenuses and one pair of legs are congruent. Which criterion proves them congruent?',
+      'HL (Hypotenuse-Leg)', ['SSA', 'AAA', 'SAS'],
+      'HL applies only to right triangles.',
+      'Hypotenuse and leg in right triangles is HL.'),
+    () => choiceQ(
+      'After proving two triangles congruent, what justifies saying their corresponding parts are congruent?',
+      'CPCTC — corresponding parts of congruent triangles are congruent',
+      ['The reflexive property alone', 'AAA similarity', 'The triangle angle sum'],
+      'Congruence of the whole implies congruence of corresponding parts.',
+      'CPCTC is the standard justification.'),
+  ])();
+  const similarity = () => {
+    const k = pick([2, 3, 4]); const side = randInt(3, 9);
+    return numberQ(
+      `Two similar triangles have a scale factor of ${k}. A side of the smaller triangle is ${side} units. How long is the corresponding side of the larger triangle?`,
+      side * k, 'Corresponding sides scale by the same factor.',
+      `${side} × ${k} = ${side * k} units.`, { unit: 'units' });
+  };
+  const circleArcs = () => {
+    const arc = pick([80, 100, 120, 140, 160]);
+    return numberQ(
+      `An inscribed angle intercepts an arc of ${arc}°. What is the measure of the inscribed angle?`,
+      arc / 2, 'An inscribed angle is half the measure of its intercepted arc.',
+      `${arc} ÷ 2 = ${arc / 2}°.`, { unit: 'degrees' });
+  };
+  const polygonAngles = () => {
+    const sides = pick([5, 6, 7, 8, 10]);
+    return numberQ(
+      `What is the sum of the interior angles of a polygon with ${sides} sides?`,
+      (sides - 2) * 180, 'Interior angle sum = (n − 2) × 180°.',
+      `(${sides} − 2) × 180 = ${(sides - 2) * 180}°.`, { unit: 'degrees' });
+  };
+  const linearEquation = () => {
+    const x = randInt(2, 12); const a = randInt(2, 6); const c = randInt(1, a - 1); const b = randInt(1, 15);
+    return numberQ(`Solve for x:  ${a}x + ${b} = ${c}x + ${b + (a - c) * x}`, x,
+      'Collect variable terms on one side and constants on the other.',
+      `Subtract ${c}x and ${b}: ${a - c}x = ${(a - c) * x}, so x = ${x}.`);
+  };
+  const slopeIntercept = () => {
+    const m = randInt(2, 6); const b = randInt(1, 12);
+    return numberQ(`A line has equation y = ${m}x + ${b}. What is the y-intercept?`, b,
+      'In y = mx + b, b is where the line crosses the y-axis.',
+      `The y-intercept is ${b} (the point (0, ${b})).`);
+  };
+  const modeling = () => {
+    const [thing, years] = pick([
+      ['a town population', 10], ['a rabbit population', 2], ['a bacteria colony', 1],
+      ['a city population', 15], ['a deer population', 5],
+    ] as const);
+    return choiceQ(
+      `A model predicts ${thing} will keep doubling every ${years} year${years > 1 ? 's' : ''} forever. What is the strongest critique?`,
+      'Unbounded exponential growth ignores carrying capacity and changing conditions',
+      ['The model uses numbers', 'Doubling is always linear', 'Populations cannot be modeled'],
+      'What real-world limit does the model leave out?',
+      'Real populations face resource limits; an unchecked exponential model eventually becomes unrealistic.',
+    );
+  };
 
+  const nameText = skill.name.toLowerCase();
+  const nameHas = (...words: string[]) => hasWords(nameText, ...words);
+  // Name first: a Geometry skill must not draw vectors/quadratics just
+  // because its objective mentions triangles (Dec 18 audit).
+  if (nameHas('points', 'lines', 'planes', 'angles')) gens.push(parallelAngles, polygonAngles);
+  else if (nameHas('congruence', 'proof', 'transformations')) gens.push(congruence, parallelAngles);
+  else if (nameHas('similarity', 'proportional')) gens.push(similarity, trig);
+  else if (nameHas('circles', 'arcs')) gens.push(circleArcs, polygonAngles);
+  else if (nameHas('quadrilaterals', 'polygons')) gens.push(polygonAngles, parallelAngles);
+  else if (nameHas('area', 'surface area', 'volume')) gens.push(() => mathVolume(10), polygonAngles);
+  else if (nameHas('trigonometry', 'right triangles')) gens.push(trig, similarity);
+  else if (nameHas('linear equations', 'inequalities', 'absolute value')) gens.push(linearEquation, systems);
+  else if (nameHas('graphing linear', 'functions', 'function notation')) gens.push(slopeIntercept, functions, rate);
+  else if (nameHas('real numbers', 'algebraic expressions')) gens.push(linearEquation, functions, exponents);
+  else if (nameHas('systems')) gens.push(systems, linearEquation);
+  else if (nameHas('exponents', 'polynomial')) gens.push(exponents, quadratic, functions);
+  else if (nameHas('factoring', 'quadratics', 'quadratic')) gens.push(quadratic, functions);
+  else if (nameHas('rational expressions', 'radical')) gens.push(functions, exponents, quadratic);
+  else if (nameHas('exponential', 'logarithmic')) gens.push(exponents, sequences, modeling);
+  else if (nameHas('sequences', 'series')) gens.push(sequences, exponents);
+  else if (nameHas('trigonometric')) gens.push(trig, functions);
+  else if (nameHas('statistical questions', 'sampling')) gens.push(sampling, inference);
+  else if (nameHas('distributions', 'normal', 'binomial')) gens.push(normal, binomial, inference);
+  else if (nameHas('probability')) gens.push(conditional, binomial);
+  else if (nameHas('inference')) gens.push(inference, sampling, normal);
+  else if (nameHas('limits', 'rates of change')) gens.push(rate, functions);
+  else if (nameHas('vectors', 'matrices')) gens.push(vectors, systems);
+  else if (nameHas('modeling', 'capstone')) gens.push(modeling, rate, functions);
+  if (gens.length > 0) return pick(gens)();
   if (has('sampling', 'survey', 'bias', 'experiment', 'statistical question')) gens.push(sampling, inference, conditional);
   if (has('distribution', 'center', 'spread', 'outlier', 'normal', 'binomial', 'percentile')) gens.push(normal, binomial, inference);
   if (has('probability', 'conditional', 'independence', 'counting')) gens.push(conditional, binomial, sampling);
@@ -806,94 +1498,129 @@ function mathAdvanced(skill: Skill): PracticeQuestion {
   if (has('exponent', 'logarithm', 'radical')) gens.push(exponents, sequences, functions);
   if (has('function', 'linear', 'slope', 'graphing')) gens.push(functions, systems, rate);
   if (has('system', 'equation', 'inequality', 'absolute value')) gens.push(systems, quadratic, functions);
-  if (has('trigonometry', 'triangle', 'circle', 'geometry', 'proof', 'congruence', 'similarity')) gens.push(trig, vectors, quadratic);
+  if (has('trigonometry', 'triangle', 'circle', 'geometry', 'proof', 'congruence', 'similarity')) gens.push(trig, similarity, circleArcs);
   if (has('sequence', 'series')) gens.push(sequences, exponents, functions);
   if (gens.length === 0) gens.push(functions, quadratic, conditional, systems, exponents, rate);
   return pick(gens)();
 }
 
-/** Grades 6–8 geometry/statistics at level (no angle-kind/rectangle drills). */
-function mathMiddle(skill: Skill): PracticeQuestion {
-  const text = `${skill.name} ${skill.teaching_objective ?? ''}`.toLowerCase();
-  const gens: Array<() => PracticeQuestion> = [];
-  if (hasWords(text, 'pythagorean', 'triangle', 'angle', 'geometry', 'congruence', 'similarity', 'transformation')) {
-    gens.push(() => {
-      const a = pick([6, 9, 5, 8]); const b = pick([8, 12, 12, 15]);
-      const c = Math.round(Math.hypot(a, b));
-      return numberQ(`A right triangle has legs ${a} and ${b}. What is the hypotenuse?`, c,
-        'Use a² + b² = c².', `${a}² + ${b}² = ${a * a + b * b}, so c = ${c}.`);
-    });
-    gens.push(() => {
-      const ang = pick([35, 48, 67, 112, 135]);
-      return numberQ(`Two angles are supplementary. One measures ${ang}°. What is the other?`, 180 - ang,
-        'Supplementary angles sum to 180°.', `180 − ${ang} = ${180 - ang}°.`, { unit: 'degrees' });
-    });
-  }
-  if (hasWords(text, 'area', 'volume', 'surface', 'circle', 'prism', 'cylinder', 'cone', 'sphere')) {
-    gens.push(() => {
-      const r = pick([3, 5, 7, 10]);
-      return numberQ(`A circle has radius ${r}. Using π ≈ 3.14, what is its area?`, Math.round(3.14 * r * r * 100) / 100,
-        'Area = π × r².', `3.14 × ${r}² = ${Math.round(3.14 * r * r * 100) / 100} square units.`, { unit: 'square units', tolerance: 0.5 });
-    });
-    gens.push(() => {
-      const l = randInt(4, 12); const w = randInt(3, 9); const h = randInt(2, 8);
-      return numberQ(`A rectangular prism is ${l} × ${w} × ${h}. What is its volume?`, l * w * h,
-        'Volume = length × width × height.', `${l} × ${w} × ${h} = ${l * w * h} cubic units.`, { unit: 'cubic units' });
-    });
-  }
-  if (hasWords(text, 'probability', 'sampling', 'statistical', 'data', 'variability', 'inference', 'population')) {
-    gens.push(() => choiceQ(
-      'A survey about favorite sports is given only to the football team. Why can the results not describe the whole school?',
-      'The sample is biased — it does not represent all students',
-      ['The sample is random', 'It is a census', 'Football players cannot answer surveys'],
-      'Who was left out of the sample?',
-      'Only football players were surveyed, so the sample is biased and cannot generalize to the school.',
-    ));
-    gens.push(() => {
-      const nums = [randInt(10, 30), randInt(10, 30), randInt(10, 30), randInt(10, 30)];
-      const sum = nums.reduce((s, n) => s + n, 0);
-      const adj = [...nums]; adj[3] += (4 - (sum % 4)) % 4;
-      const mean = adj.reduce((s, n) => s + n, 0) / 4;
-      return numberQ(`A data set is ${adj.join(', ')}. What is its mean, and would an outlier of 200 raise or lower it? Type the mean.`, mean,
-        'Mean = sum ÷ count. An outlier far above the data pulls the mean up.',
-        `Mean = ${mean}. Adding 200 would raise the mean because it is far above the other values.`);
-    });
-  }
-  if (gens.length === 0) gens.push(() => mathAlgebra(8));
-  return pick(gens)();
-}
-
 function mathQuestion(skill: Skill, grade: number): PracticeQuestion {
+  const name = skill.name.toLowerCase();
   const text = `${skill.name} ${skill.teaching_objective ?? ''}`.toLowerCase();
+  const nameHas = (...words: string[]) => hasWords(name, ...words);
   const has = (...words: string[]) => hasWords(text, ...words);
+  const withinMatch = text.match(/within ([\d,]+)/);
+  const within = withinMatch ? Number(withinMatch[1].replace(/,/g, '')) : undefined;
 
   // Secondary students never get elementary generators (Dec 18 fix).
   if (grade >= 9) return mathAdvanced(skill);
-  if (grade >= 6 && has('geometry', 'area', 'volume', 'angle', 'circle', 'triangle', 'surface', 'pythagorean', 'congruence', 'similarity', 'transformation', 'probability', 'sampling', 'statistical', 'variability', 'inference', 'data', 'scatter', 'coordinate', 'bivariate')) return mathMiddle(skill);
-  if (has('word problem')) return mathWordProblem(grade);
-  if (has('division', 'divide', 'equal sharing', 'quotient')) return mathDivide(grade);
+
+  // NAME first, grade-gated (Dec 18 all-grades audit). Objective keywords
+  // used to hijack routing: "record as an equation within 10" sent Grade 1
+  // to Solve-for-x, "word problems" sent Grade 1 to multiplication, and
+  // "divide fractions" sent Grade 6 to sharing cookies.
+  if (nameHas('count', 'numerals', 'number recognition', 'compare quantities')) {
+    const cap = name.includes('1-5') ? 5 : name.includes('to 20') || name.includes('forward to 20') ? 20 : undefined;
+    return mathCounting(grade, cap);
+  }
+  if (nameHas('patterns') && grade <= 1) return mathCounting(grade, 10);
+  if (nameHas('join groups')) return mathAddSub(grade, 5);
+  if (nameHas('word problems')) return mathWordProblem(grade, within);
+  if (nameHas('decimal addition', 'decimal subtraction')) return mathDecimal(grade);
+  if (nameHas('fraction equivalence')) return mathFraction(grade, true);
+  if (nameHas('adding and subtracting fractions')) return mathFraction(grade);
+  if (nameHas('addition and subtraction', 'add and subtract', 'multi-digit addition', 'add within')) {
+    if (nameHas('add within 100') && grade <= 1) {
+      // G1 intro: two-digit + one-digit or multiple of ten.
+      const a = randInt(11, 89); const b = Math.random() < 0.5 ? randInt(1, 9) : pick([10, 20, 30]);
+      return numberQ(`${a} + ${b} = ?`, a + b,
+        'Combine the tens and ones.',
+        `${a} + ${b} = ${a + b}.`);
+    }
+    return mathAddSub(grade, within);
+  }
+  if (nameHas('equal groups', 'arrays', 'repeated addition')) return mathMultiply(grade);
+  if (nameHas('multiplication', 'multiplying')) {
+    if (nameHas('fractions', 'mixed numbers')) return mathFraction(grade);
+    if (nameHas('decimal')) return mathDecimal(grade);
+    return mathMultiply(grade);
+  }
+  if (nameHas('division', 'dividing')) {
+    if (nameHas('fractions', 'unit fractions')) return mathFraction(grade);
+    if (nameHas('decimal')) return mathDecimal(grade);
+    return mathDivide(grade);
+  }
+  if (nameHas('operations with fractions')) return Math.random() < 0.6 ? mathFraction(grade) : mathDecimal(grade);
+  if (nameHas('operations with rational', 'integers and rational')) return mathRational(grade);
+  if (nameHas('fractions', 'fraction')) return mathFraction(grade);
+  if (nameHas('decimals', 'decimal')) return mathDecimal(grade);
+  if (nameHas('place value', 'rounding', 'powers of ten', 'tens and ones', 'compare two-digit', 'compare numbers')) {
+    return mathPlaceValue(grade);
+  }
+  if (nameHas('unit rates')) return mathUnitRate(grade);
+  if (nameHas('ratio', 'proportional')) return grade >= 7 && Math.random() < 0.5 ? mathUnitRate(grade) : mathRatioPercent(grade);
+  if (nameHas('percent')) return mathRatioPercent(grade);
+  if (nameHas('probability')) return grade >= 6 ? mathProbabilityMiddle() : mathStats();
+  if (nameHas('data displays')) return Math.random() < 0.5 ? mathDataMiddle(grade) : mathCoordinate(grade);
+  if (nameHas('sampling', 'inferences', 'statistical', 'bivariate', 'scatter')) return mathDataMiddle(grade);
+  if (nameHas('picture and bar graphs', 'graphs') && grade <= 3) return mathGraphYoung();
+  if (nameHas('factors', 'multiples', 'number patterns', 'numerical expressions', 'patterns')) {
+    return grade >= 5 && nameHas('expressions') ? mathAlgebra(grade) : mathPattern(grade);
+  }
+  if (nameHas('exponents', 'scientific notation', 'real numbers')) return mathExponentMiddle();
+  if (nameHas('systems of linear')) return mathSystemsMiddle();
+  if (nameHas('functions', 'slope', 'intercepts')) return mathFunctionMiddle();
+  if (nameHas('linear equations')) return mathAlgebra(grade);
+  if (nameHas('algebraic expressions', 'equivalent algebraic', 'one-step equations', 'two-step equations', 'equations and inequalities')) return mathAlgebra(grade);
+  if (nameHas('scale drawings', 'circles', 'cross sections', 'transformations', 'congruence', 'similarity', 'angle relationships', 'pythagorean')) {
+    return mathGeometryMiddle(skill, grade);
+  }
+  if (nameHas('surface area', 'volume')) return mathVolume(grade);
+  if (nameHas('coordinate plane')) return mathCoordinate(grade);
+  if (nameHas('area and perimeter', 'area, surface')) return grade >= 6 ? mathVolume(grade) : mathGeometry(grade);
+  if (nameHas('shapes', 'quadrilaterals', 'geometry', 'angles', 'partitioning', 'equal parts')) return mathGeometry(grade);
+  if (nameHas('time', 'clock')) return mathTime(grade);
+  if (nameHas('money', 'coins')) return mathMoney(grade);
+  if (nameHas('measure', 'length')) return grade <= 2 ? mathMeasureYoung(grade) : mathTimeMoneyFallback(grade);
+
+  // Objective fallback, still grade-gated: young grades never reach
+  // algebra/statistics generators through objective wording.
+  if (grade <= 2) {
+    if (has('graph')) return mathGraphYoung();
+    if (has('measure', 'length')) return mathMeasureYoung(grade);
+    if (has('time', 'clock')) return mathTime(grade);
+    if (has('money', 'coin')) return mathMoney(grade);
+    if (has('shape', 'partition')) return mathGeometry(grade);
+    if (has('place value', 'tens and ones', 'two-digit', 'three-digit', 'hundreds')) return mathPlaceValue(grade);
+    if (has('addition', 'subtraction', 'add', 'subtract')) return mathAddSub(grade, within);
+    return mathCounting(grade);
+  }
+  if (has('word problem')) return mathWordProblem(grade, within);
+  if (grade >= 6 && has('geometry', 'area', 'volume', 'angle', 'circle', 'triangle', 'surface', 'pythagorean', 'congruence', 'similarity', 'transformation', 'scale')) return mathGeometryMiddle(skill, grade);
+  if (has('division', 'divide', 'equal sharing', 'quotient')) return grade >= 6 ? mathRational(grade) : mathDivide(grade);
   if (has('multiplication', 'multiply', 'equal groups', 'array', 'product')) return mathMultiply(grade);
   if (has('fraction')) return mathFraction(grade);
   if (has('decimal')) return mathDecimal(grade);
-  if (has('percent', 'ratio', 'proportion')) return mathRatioPercent();
+  if (has('percent', 'ratio', 'proportion')) return mathRatioPercent(grade);
   if (has('place value', 'round', 'expanded form', 'compare numbers', 'base ten')) return mathPlaceValue(grade);
-  if (has('time', 'clock', 'elapsed')) return mathTime();
+  if (has('time', 'clock', 'elapsed')) return mathTime(grade);
   if (has('money', 'coin', 'cents', 'dollar')) return mathMoney(grade);
   if (has('area', 'perimeter', 'geometry', 'shape', 'angle', 'quadrilateral', 'triangle', 'circle', 'polygon', 'volume', 'coordinate')) return mathGeometry(grade);
   if (has('equation', 'expression', 'algebra', 'variable', 'function', 'linear', 'exponent', 'polynomial')) return mathAlgebra(grade);
-  if (has('mean', 'median', 'probability', 'statistics', 'data', 'graph')) return mathStats();
+  if (has('mean', 'median', 'probability', 'statistics', 'data', 'graph')) return grade >= 6 ? mathDataMiddle(grade) : mathGraphYoung();
   if (has('pattern')) return mathPattern(grade);
   if (has('count')) return mathCounting(grade);
-  if (has('addition', 'subtraction', 'add and subtract', 'operations')) {
-    const within = text.match(/within ([\d,]+)/);
-    return mathAddSub(grade, within ? Number(within[1].replace(/,/g, '')) : undefined);
-  }
+  if (has('addition', 'subtraction', 'add and subtract', 'operations')) return mathAddSub(grade, within);
   // Grade-appropriate mix for anything else.
   if (grade <= 1) return pick([mathCounting, (g: number) => mathAddSub(g)])(grade);
   if (grade <= 3) return pick([mathAddSub, mathMultiply, mathDivide, mathPlaceValue])(grade);
   if (grade <= 5) return pick([mathMultiply, mathDivide, mathFraction, mathDecimal, mathGeometry])(grade);
-  if (grade === 6) return pick([() => mathFraction(grade), () => mathDecimal(grade), () => mathRatioPercent(), () => mathMiddle(skill), () => mathAlgebra(grade)])();
-  return pick([() => mathAlgebra(grade), () => mathRatioPercent(), () => mathMiddle(skill)])();
+  if (grade === 6) return pick([() => mathFraction(grade), () => mathDecimal(grade), () => mathRatioPercent(grade), () => mathRational(grade), () => mathAlgebra(grade)])();
+  return pick([() => mathAlgebra(grade), () => mathRatioPercent(grade), () => mathFunctionMiddle()])();
+}
+
+function mathTimeMoneyFallback(grade: number): PracticeQuestion {
+  return Math.random() < 0.5 ? mathTime(grade) : mathMoney(grade);
 }
 
 /* ===========================================================================
@@ -1328,8 +2055,11 @@ function factDistractors(facts: LessonFact[], fact: LessonFact, field: 'definiti
   return shuffle(facts.filter((f) => f.term !== fact.term).map((f) => f[field])).slice(0, 3);
 }
 
-function factQuestion(facts: LessonFact[], fact: LessonFact, template: number): PracticeQuestion {
-  const kind = template % 6;
+function factQuestion(facts: LessonFact[], fact: LessonFact, template: number, grade = 3): PracticeQuestion {
+  let kind = template % 9;
+  // K–2: tap-to-choose only — typing a vocabulary word from a long
+  // definition is a typing test, not a reading/science test.
+  if (grade <= 2 && kind === 4) kind = 1;
   if (kind === 0) {
     return choiceQ(
       `What does "${fact.term}" mean?`,
@@ -1375,6 +2105,33 @@ function factQuestion(facts: LessonFact[], fact: LessonFact, template: number): 
       [fact.term.replace(/\s*\(.*?\)\s*/g, '').trim()],
     );
   }
+  if (kind === 6 && fact.example) {
+    return choiceQ(
+      `The lesson example "${fact.example}" shows which term?`,
+      fact.term,
+      factDistractors(facts, fact, 'term'),
+      `Think about what the example is showing: ${fact.definition}.`,
+      `"${fact.example}" is an example of ${fact.term}.`,
+    );
+  }
+  if (kind === 7) {
+    return choiceQ(
+      `Complete the key fact: ${fact.term} means ___`,
+      fact.definition,
+      factDistractors(facts, fact, 'definition'),
+      `Lesson example: ${fact.example}.`,
+      `${fact.term} means: ${fact.definition}`,
+    );
+  }
+  if (kind === 8) {
+    return choiceQ(
+      `Which pairing from the lesson is correct?`,
+      `${fact.term} — ${fact.definition}`,
+      factDistractors(facts, fact, 'definition').map((d) => `${fact.term} — ${d}`),
+      `Match the term to its own definition, not another term's.`,
+      `Correct pairing: ${fact.term} — ${fact.definition}.`,
+    );
+  }
   return choiceQ(
     `Which statement about ${fact.term} is true?`,
     `${fact.term}: ${fact.definition}`,
@@ -1384,31 +2141,359 @@ function factQuestion(facts: LessonFact[], fact: LessonFact, template: number): 
   );
 }
 
-/** 10 aligned questions cycling facts × templates, unique by prompt. */
+/** Aligned questions cycling facts × templates, unique by prompt. */
+
+/**
+ * Grades 6–12 core practice (Dec 18 all-grades audit). The fact-template
+ * generator produced nonsense at this level — "Type the word that means:
+ * [entire objective]" — because secondary lesson facts carry the objective
+ * as a definition. Secondary practice instead checks objective components,
+ * evidence standards, method, and application at grade level, plus real
+ * glossary terms when the lesson taught them.
+ */
+function secondaryPracticeSet(skill: Skill, count: number): PracticeQuestion[] {
+  const grade = gradeNumber(skill.grade_band);
+  const objective = (skill.teaching_objective ?? skill.name).trim().replace(/\.$/, '');
+  const mastery = (skill.mastery_requirement ?? `Demonstrate ${skill.name} with evidence`).trim().replace(/\.$/, '');
+  const parts = objective.split(/;\s*|,\s+and\s+|\s+and then\s+/i).map((x) => x.trim()).filter((x) => x.length > 3);
+  const methodBySubject: Record<string, string[]> = {
+    'Reading / Language Arts': [
+      'State a defensible claim, support it with the strongest textual evidence, and explain the reasoning link',
+      'Summarize the plot and stop',
+      'Quote a passage without explaining how it proves anything',
+      'Give an opinion with no textual support',
+    ],
+    Science: [
+      'Explain the mechanism with a model, support it with observations or data, and note limitations',
+      'Name the parts and stop',
+      'State a conclusion with no data behind it',
+      'Change every variable at once so nothing can be concluded',
+    ],
+    'Social Studies': [
+      'Place the topic in context, trace causation with evidence, and weigh perspectives and trade-offs',
+      'List dates with no explanation of cause or effect',
+      'Present one perspective as the only possible view',
+      'Assert a conclusion without citing any evidence',
+    ],
+    Math: [
+      'Define quantities and conditions, choose and justify a model, compute accurately, and interpret the result',
+      'Guess an answer and work backward to justify it',
+      'Compute without checking whether the result fits the conditions',
+      'Copy a procedure that does not fit the problem structure',
+    ],
+  };
+  const method = methodBySubject[skill.subject] ?? methodBySubject['Social Studies'];
+  const glossary = getTaughtFacts(skill).filter(
+    (f) => f.term && f.term !== skill.name && f.term !== skill.domain && f.term !== 'mastery evidence'
+      && f.term.split(/\s+/).length <= 4 && f.definition.split(/\s+/).length <= 25,
+  );
+  const qs: PracticeQuestion[] = [
+    choiceQ(
+      `Which statement best describes the full objective of "${skill.name}"?`,
+      objective,
+      [
+        'Recall definitions from earlier grades without applying them',
+        `Complete a worksheet about ${skill.domain ?? skill.subject} with unsupported answers`,
+        'Memorize the skill name and domain',
+      ],
+      'The objective is stated in full at the top of the lesson.',
+      `The Grade ${grade} objective is: ${objective}.`,
+    ),
+    choiceQ(
+      'Which work would meet the mastery standard for this skill?',
+      mastery,
+      [
+        'A finished page of answers with no evidence or explanation',
+        'A summary that never addresses the objective',
+        'Correct recall of definitions only, with no application',
+      ],
+      'Mastery is judged from evidence against the stated standard — your parent decides.',
+      `Mastery evidence: ${mastery}.`,
+    ),
+    choiceQ(
+      `Which approach is Grade ${grade}-level work in ${skill.subject}?`,
+      method[0], method.slice(1),
+      'Grade-level work means analysis, evidence, and justification — not recall alone.',
+      method[0] + '.',
+    ),
+    choiceQ(
+      'A response answers only the first part of a multi-component objective and ignores the rest. What is the problem?',
+      'It is incomplete — every component of the objective must be addressed',
+      ['It is too long', 'Objectives only ever have one part', 'Partial answers always earn full mastery'],
+      'Check each component of the objective off before submitting.',
+      'Multi-component objectives require evidence for every component.',
+    ),
+    choiceQ(
+      'Which is the strongest way to check your work before submitting?',
+      'Verify the result against the task conditions and confirm every claim is supported by evidence',
+      ['Submit the first answer you get', 'Make the answer longer without adding evidence', 'Remove any mention of limitations or alternatives'],
+      'Checking quality is part of the method, not an extra.',
+      'Evidence + reasoning + interpretation, checked against the conditions.',
+    ),
+  ];
+  if (parts.length > 1) {
+    qs.push(choiceQ(
+      `The objective has ${parts.length} components. Which of these is one of them?`,
+      parts[parts.length - 1],
+      [
+        'Recall elementary definitions from earlier grades',
+        'Finish quickly without evidence',
+        'Avoid the hardest part of the task',
+      ],
+      'Components are listed in the lesson under the objective.',
+      `One component is: ${parts[parts.length - 1]}.`,
+    ));
+  }
+  // Real glossary terms taught in the lesson, asked at level.
+  for (const fact of glossary.slice(0, 6)) {
+    qs.push(choiceQ(
+      `In this lesson, what does "${fact.term}" mean?`,
+      fact.definition,
+      glossary.filter((f) => f.term !== fact.term).map((f) => f.definition).slice(0, 3),
+      `Lesson example: ${fact.example}.`,
+      `"${fact.term}": ${fact.definition}. Example: ${fact.example}.`,
+    ));
+  }
+  qs.push(choiceQ(
+    'Why is recall alone not mastery at this level?',
+    'Mastery requires applying the skill to evidence, a model, or a new situation and justifying the result',
+    [
+      'Recall is never useful at any grade',
+      'Definitions are not part of any lesson',
+      'Mastery is decided by worksheet length',
+    ],
+    'The lesson states the mastery standard explicitly.',
+    'Application with evidence and justification is the standard; your parent judges it.',
+  ));
+  qs.push(
+    choiceQ(
+      'Which statement is evidence, and which is only an opinion?',
+      'Evidence can be checked against the text, data, or source; an opinion cannot stand alone',
+      [
+        'Opinions are stronger because they are personal',
+        'Evidence and opinion mean the same thing',
+        'Evidence is whatever the writer believes most strongly',
+      ],
+      'Ask: can someone else verify this?',
+      'Verifiable support is evidence; unsupported belief is opinion.',
+    ),
+    choiceQ(
+      `What should you do if your first approach to "${skill.name}" does not work?`,
+      'Re-read the objective, identify which component is failing, and choose a different method or representation',
+      [
+        'Submit the incomplete work without checking',
+        'Switch to an easier elementary task instead',
+        'Copy an answer and hope it fits',
+      ],
+      'Method choice is part of the skill.',
+      'Diagnosing the failing component and adjusting method is Grade-level persistence.',
+    ),
+    choiceQ(
+      'Which response shows interpretation, not just a bare answer?',
+      'A result plus what it means in context and why it is reasonable',
+      [
+        'A number or claim with no explanation',
+        'A longer response that repeats the question',
+        'An answer copied from an example with different conditions',
+      ],
+      'Interpretation connects the result back to the task.',
+      'Result + meaning + justification is complete work.',
+    ),
+    choiceQ(
+      'When is it appropriate to mention a limitation or alternative?',
+      'When the objective involves complexity, uncertainty, or competing explanations — addressing it strengthens the work',
+      [
+        'Never; limitations weaken every response',
+        'Only when you do not know the answer',
+        'Only in elementary review work',
+      ],
+      'Complexity is part of the standard at this level.',
+      'Acknowledging limits or alternatives, with evidence, is expert practice.',
+    ),
+  );
+  // One question per objective component, so longer sets (Grades 9–12 = 20)
+  // stay on this skill instead of falling back to generic filler.
+  parts.slice(0, 4).forEach((part, i) => {
+    qs.push(choiceQ(
+      `Component ${i + 1} of the objective is: "${part}". What must your work show for this component?`,
+      'Direct evidence that this component was done, not just mentioned',
+      [
+        'Nothing — naming the component is enough',
+        'Only work on a different, easier component',
+        'A copied definition with no application',
+      ],
+      'Every component needs its own evidence.',
+      `Evidence for "${part}" must be visible in the work itself.`,
+    ));
+  });
+  qs.push(
+    choiceQ(
+      `How would you transfer "${skill.name}" to a new situation you have not seen before?`,
+      'Identify which parts of the method still apply, adapt to the new conditions, and justify the changes',
+      [
+        'Assume the new situation is identical and change nothing',
+        'Give up because it was not in the lesson examples',
+        'Use an elementary procedure that ignores the new conditions',
+      ],
+      'Transfer means adapting the method, not repeating an example.',
+      'Apply the underlying method to the new conditions and justify adaptations.',
+    ),
+    choiceQ(
+      'Which use of key vocabulary shows real understanding?',
+      'Using each term precisely, in context, where it does explanatory work',
+      [
+        'Dropping terms in without connecting them to the argument',
+        'Avoiding all key terms so nothing can be marked wrong',
+        'Defining every term but never applying any of them',
+      ],
+      'Precision in context is the standard.',
+      'Terms must be used accurately and purposefully.',
+    ),
+    choiceQ(
+      'A classmate reaches the opposite conclusion from the same material. What is the strongest response?',
+      'Compare the evidence and reasoning on both sides and show why one interpretation fits better',
+      [
+        'Ignore the other conclusion completely',
+        'Assume the louder answer is correct',
+        'Change your answer without checking the evidence',
+      ],
+      'Competing explanations are weighed, not ignored.',
+      'Weigh evidence and reasoning quality on both sides.',
+    ),
+    choiceQ(
+      'What makes a source or data set trustworthy enough to build on?',
+      'It is relevant, verifiable, and its methods or origin can be checked',
+      [
+        'It agrees with what you already believed',
+        'It was the first result you found',
+        'It is long, so it must be thorough',
+      ],
+      'Check origin, method, and relevance.',
+      'Trustworthy evidence can be verified and fits the question.',
+    ),
+    choiceQ(
+      'Your first draft meets only part of the mastery standard. What is the best next step?',
+      'Revise the weak component specifically, using the standard as the checklist',
+      [
+        'Submit it anyway and hope',
+        'Start over on an easier topic',
+        'Make it longer without fixing the weak part',
+      ],
+      'Revision targets the gap the standard reveals.',
+      'Targeted revision against the standard closes the gap.',
+    ),
+    choiceQ(
+      `Which representation would best show your thinking for "${skill.name}"?`,
+      'The one that makes the relationships in the objective visible — model, table, diagram, or structured argument',
+      [
+        'Whichever is fastest to copy',
+        'None; thinking never needs to be shown',
+        'A representation that hides the hard parts',
+      ],
+      'Choose the representation that reveals the structure.',
+      'A good representation makes relationships and reasoning visible.',
+    ),
+    choiceQ(
+      'Why state your assumptions before solving or arguing?',
+      'So the conditions your conclusion depends on are explicit and can be checked',
+      [
+        'Assumptions are only for elementary work',
+        'Stating them lets you skip the evidence',
+        'They make any conclusion automatically correct',
+      ],
+      'Explicit conditions make work checkable.',
+      'Assumptions define when the conclusion holds.',
+    ),
+    choiceQ(
+      'What is the best order of work for a multi-step task at this level?',
+      'Plan against the objective, execute each component, then verify the whole against the standard',
+      [
+        'Answer first, read the objective later',
+        'Do the easiest part and stop',
+        'Verify before attempting anything',
+      ],
+      'Plan, execute, verify.',
+      'Planning and verification bookend the work.',
+    ),
+    choiceQ(
+      'Two methods both reach an answer. How do you choose between them?',
+      'Pick the one whose conditions fit the problem and whose reasoning you can justify',
+      [
+        'Always pick the shorter one',
+        'Always pick the one from the earliest grade',
+        'It never matters which method you use',
+      ],
+      'Fit and justification decide.',
+      'Method choice must match conditions and be defensible.',
+    ),
+    choiceQ(
+      'You find an error in your work while checking. What does that show?',
+      'The checking step is working — fix the error and re-verify the result',
+      [
+        'The whole skill must be restarted from Kindergarten',
+        'Errors should be hidden from the parent',
+        'Checking is a waste of time',
+      ],
+      'Finding errors is the point of checking.',
+      'Correct and re-verify; that is expert practice.',
+    ),
+    choiceQ(
+      'How should your final answer be shaped for its audience?',
+      'Clear claim or result first, then evidence and reasoning, in precise language',
+      [
+        'Evidence with no claim, so the reader guesses',
+        'Only the answer, with no support',
+        'As many unrelated facts as possible',
+      ],
+      'Claim, evidence, reasoning — in that order.',
+      'Structured, precise communication is part of mastery.',
+    ),
+    choiceQ(
+      'Before submitting, how do you self-assess against the mastery standard?',
+      'Check each requirement of the standard against your work and fix anything missing',
+      [
+        'Compare your page length with a classmate',
+        'Assume finishing means mastering',
+        'Wait for the grade to tell you',
+      ],
+      'The standard is the checklist; your parent makes the final call.',
+      'Self-assessment uses the standard; mastery approval stays with your parent.',
+    ),
+  );
+  return shuffle(qs).slice(0, count);
+}
+
 function taughtFactsSet(skill: Skill, count: number): PracticeQuestion[] {
   const facts = getTaughtFacts(skill).filter((f) => f.term && f.definition);
+  const grade = gradeNumber(skill.grade_band);
+  // Every fact × template combination, so a 4-fact lesson still yields a
+  // full unique set instead of exhausting prompts and falling back to
+  // generic "which subject is this?" filler (Dec 18 audit).
+  const combos: Array<[LessonFact, number]> = [];
+  facts.forEach((fact) => {
+    for (let template = 0; template < 9; template++) combos.push([fact, template]);
+  });
+  // Complete-set lessons (more facts than questions): stride-sample across
+  // the WHOLE set first so first, middle, and last items all get practiced.
+  const ordered: Array<[LessonFact, number]> = [];
+  if (facts.length > count) {
+    for (let i = 0; i < count; i++) {
+      const fact = facts[Math.min(facts.length - 1, Math.floor(((i + 0.5) * facts.length) / count))];
+      ordered.push([fact, i % 9]);
+    }
+  }
+  ordered.push(...shuffle(combos));
   const questions: PracticeQuestion[] = [];
   const seen = new Set<string>();
-  let guard = 0;
-  while (questions.length < count && guard < count * 40 && facts.length > 0) {
-    guard += 1;
-    const idx = questions.length;
-    // Complete-set lessons (more facts than questions): sample evenly across
-    // the WHOLE set — first, middle, and last items all get practiced,
-    // never only the first few facts.
-    const fact =
-      facts.length > count
-        ? facts[Math.min(facts.length - 1, Math.floor(((idx + 0.5) * facts.length) / count))]
-        : facts[idx % facts.length];
-    const template = Math.floor(idx / facts.length) + (idx % 2);
-    const candidate = factQuestion(facts, fact, template + guard % 3);
+  for (const [fact, template] of ordered) {
+    if (questions.length >= count) break;
+    const candidate = factQuestion(facts, fact, template, grade);
     if (seen.has(candidate.prompt)) continue;
     seen.add(candidate.prompt);
     questions.push(candidate);
   }
   return questions;
 }
-
 
 /* ===========================================================================
    SPELLING — weekly word list: hear the word, type the spelling, plus
@@ -1443,7 +2528,7 @@ function spellingSet(skill: Skill, count: number): PracticeQuestion[] {
     });
   }
   // Choose the correct spelling (distractors are misspellings).
-  for (const word of words.slice(0, 2)) {
+  for (const word of words) {
     questions.push({
       ...choiceQ(
         `Which is the correct spelling of the word you hear? Tap "Hear the question" first.`,
@@ -1468,19 +2553,44 @@ function spellingSet(skill: Skill, count: number): PracticeQuestion[] {
 function typingSet(skill: Skill, count: number): PracticeQuestion[] {
   const course = courseSkillByCode(skill.skill_code);
   if (!course) return taughtFactsSet(skill, count);
+  const grade = course.grade;
   const drills =
     course.code === 'TYP-4-02'
       ? // All 50 common words, typed in their five taught groups of ten.
         getTaughtFacts(skill).map((f) => f.definition)
-      : [
-    'the quick brown fox jumps over the lazy dog',
-    'asdf jkl; asdf jkl; fj fj dk dk sl sl',
-    'pack my box with five dozen liquor jugs',
-    'we can type fast and well with practice',
-    'home row fingers rest and reach and return',
-    'accuracy first then speed will follow you',
-        ];
-  const questions: PracticeQuestion[] = drills.slice(0, course.code === 'TYP-4-02' ? 5 : 4).map((d) => ({
+      : grade <= 3
+        ? [
+            'asdf jkl; asdf jkl; fj fj dk dk',
+            'sad lad fall ask glad flag',
+            'the cat sat on a mat',
+            'we can type with care',
+            'dad had a flag and a bag',
+            'a sad lad asks dad',
+            'fall leaves fall fast',
+            'glad hands tap and rest',
+          ]
+        : grade <= 5
+          ? [
+              'the quick brown fox jumps over the lazy dog',
+              'home row fingers rest and reach and return',
+              'we can type fast and well with practice',
+              'accuracy first then speed will follow you',
+              'pack my box with five dozen liquor jugs',
+              'bright vixens jump dozy fowl quack',
+              'steady fingers make fewer mistakes',
+              'look at the screen not at the keys',
+            ]
+          : [
+              'the five boxing wizards jump quickly',
+              'accuracy and steady rhythm build real typing fluency',
+              'home row position keeps every reach short and controlled',
+              'practice with purpose and your speed will follow',
+              'how vexingly quick daft zebras jump',
+              'sphinx of black quartz judge my vow',
+              'consistent posture prevents strain during long sessions',
+              'deliberate practice turns accuracy into automatic skill',
+            ];
+  const questions: PracticeQuestion[] = drills.slice(0, course.code === 'TYP-4-02' ? 5 : Math.min(8, count)).map((d) => ({
     ...textQ(
       `Typing drill — type this exactly, fingers on home row: "${d}"`,
       d,
@@ -1502,7 +2612,8 @@ function typingSet(skill: Skill, count: number): PracticeQuestion[] {
 =========================================================================== */
 
 /**
- * Generate a workbook practice set (default 10 questions) for a skill.
+ * Generate a workbook practice set for a skill. Default count scales by
+ * grade (K–2: 8, 3–5: 10, 6–8: 15, 9–12: 20).
  * Questions are unique by prompt; the fallback tops the set up if a bank
  * runs dry, so every catalog skill produces a full set.
  */
@@ -1565,8 +2676,15 @@ function peWorkoutSet(skill: Skill, count: number): PracticeQuestion[] {
       visual,
     });
   });
+  qs.push(choiceQ(
+    'What do you do first, before exercising hard?',
+    'Warm up with easy moves',
+    ['Start with the hardest move', 'Hold your breath', 'Skip water'],
+    'Easy moves first, so your body is ready.',
+    'Warm up first, cool down last, drink water, stop if it hurts.',
+  ));
   // Simple form questions, only from taught move cards.
-  for (const f of facts.slice(0, 3)) {
+  for (const f of facts) {
     qs.push(choiceQ(
       `Which is the right way to do ${f.term}?`,
       f.definition,
@@ -1575,7 +2693,7 @@ function peWorkoutSet(skill: Skill, count: number): PracticeQuestion[] {
       `Right: ${f.term} — ${f.definition}.`,
     ));
   }
-  for (const f of facts.slice(0, 2)) {
+  for (const f of facts) {
     if (!f.nonExample) continue;
     qs.push(choiceQ(
       `When you do ${f.term}, which one should you NOT do?`,
@@ -1585,19 +2703,73 @@ function peWorkoutSet(skill: Skill, count: number): PracticeQuestion[] {
       `Do not do that: ${f.nonExample}. Instead: ${f.definition}.`,
     ));
   }
-  qs.push(choiceQ(
-    'What do you do first, before exercising hard?',
-    'Warm up with easy moves',
-    ['Start with the hardest move', 'Hold your breath', 'Skip water'],
-    'Easy moves first, so your body is ready.',
-    'Warm up first, cool down last, drink water, stop if it hurts.',
-  ));
+  qs.push(
+    choiceQ(
+      'What do you do last, after exercising hard?',
+      'Cool down with easy moves and breathing',
+      ['Stop suddenly and sit all day', 'Hold your breath', 'Skip water'],
+      'Easy moves last, so your body settles.',
+      'Warm up first, cool down last, drink water, stop if it hurts.',
+    ),
+    choiceQ(
+      'What should you do if a move hurts?',
+      'Stop, rest, and tell your parent',
+      ['Push through sharp pain', 'Do it faster', 'Hide it and keep going'],
+      'Pain is a stop signal.',
+      'Stop if it hurts and tell your parent.',
+    ),
+    choiceQ(
+      'When do you drink water during a workout?',
+      'Before, during breaks, and after',
+      ['Never', 'Only the next day', 'Only if you feel dizzy'],
+      'Water keeps your body working well.',
+      'Drink water before, during breaks, and after.',
+    ),
+  );
+  if (facts.length > 1) {
+    qs.push(
+      choiceQ(
+        `Which move came first in today's workout?`,
+        facts[0].term,
+        facts.slice(1).map((f) => f.term),
+        'Think back to the first move card.',
+        `First move: ${facts[0].term}.`,
+      ),
+      choiceQ(
+        `Which move came last in today's workout?`,
+        facts[facts.length - 1].term,
+        facts.slice(0, -1).map((f) => f.term),
+        'Think back to the last move card.',
+        `Last move: ${facts[facts.length - 1].term}.`,
+      ),
+    );
+  }
+  // Older grades get a second round of the workout log (more questions =
+  // more actual exercise), each check-off distinct from round one.
+  facts.forEach((f, i) => {
+    const visual: LessonVisualSpec = {
+      kind: 'movement',
+      caption: '▶ Round 2 — watch the example, do the move again, then check it off.',
+      steps: [movementStep(['🏃', '🤸', '🦵', '🧘'][i % 4], f.term, f.example)],
+    };
+    qs.push({
+      ...choiceQ(
+        `✅ Workout log round 2 — do it again: ${f.term}. ${f.definition}. (${f.example}) Did you do round 2?`,
+        '✅ I did it!',
+        ['Not yet'],
+        `Round 2: ${f.example}. Slow and steady, land soft, breathe.`,
+        `Round 2 logged! ${f.term}: ${f.definition}.`,
+      ),
+      visual,
+    });
+  });
   void course;
-  void count;
-  return qs; // 4 did-it + 3 form + 2 not-do + 1 warm-up = 10
+  // Did-it log first, then form/safety; slice to the grade-scaled count
+  // (K–2: 8, 3–5: 10, 6–8: 15, 9–12: 20).
+  return qs.slice(0, count);
 }
 
-export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[] {
+export function generatePracticeSet(skill: Skill, count = practiceCountForSkill(skill)): PracticeQuestion[] {
   const grade = gradeNumber(skill.grade_band);
   const questions: PracticeQuestion[] = [];
   const seen = new Set<string>();
@@ -1614,16 +2786,30 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
   } else if (skill.subject !== 'Math') {
     // Content subjects: questions come only from the lesson's taught facts.
     const text = `${skill.name} ${skill.domain ?? ''}`.toLowerCase();
-    if (grade <= 5 && skill.subject === 'Social Studies' && /(map|compass|direction|symbol|geography)/.test(text) && !text.includes('landform')) {
+    if (grade >= 6 && !courseSkillByCode(skill.skill_code)) {
+      questions.push(...secondaryPracticeSet(skill, count));
+    } else if (grade >= 2 && grade <= 4 && skill.subject === 'Social Studies' && /(map|compass|direction|symbol|geography)/.test(text) && !text.includes('landform')) {
       // Picture-first: half the set is read off the taught map itself.
-      questions.push(...mapPictureQuestions());
+      questions.push(...mapPictureQuestions().slice(0, Math.ceil(count / 2)));
       questions.push(...taughtFactsSet(skill, count));
     } else {
       questions.push(...taughtFactsSet(skill, count));
     }
   }
 
-  while (questions.length < count && guard < count * 30) {
+  // Dedupe the seeded set (prompt + spoken text, so spelling hear-the-word
+  // questions for different words all survive) and seed the top-up guard.
+  const keyOf = (qst: PracticeQuestion) => `${qst.prompt}|${qst.speakText ?? ''}|${qst.passage ?? ''}`;
+  const deduped = questions.filter((qst) => {
+    const k = keyOf(qst);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  questions.length = 0;
+  questions.push(...deduped);
+
+  while (questions.length < count && guard < count * 60) {
     guard += 1;
     let candidate: PracticeQuestion;
     switch (skill.subject) {
@@ -1634,16 +2820,16 @@ export function generatePracticeSet(skill: Skill, count = 10): PracticeQuestion[
         // Top-up only if taught-facts generation ever runs dry.
         candidate = fallbackQuestion(skill, fallbackVariant++);
     }
-    if (seen.has(candidate.prompt)) continue;
-    seen.add(candidate.prompt);
+    if (seen.has(keyOf(candidate))) continue;
+    seen.add(keyOf(candidate));
     questions.push(candidate);
   }
 
   if (questions.length > count) questions.length = count;
   while (questions.length < count) {
     const candidate = fallbackQuestion(skill, fallbackVariant++);
-    if (!seen.has(candidate.prompt)) {
-      seen.add(candidate.prompt);
+    if (!seen.has(keyOf(candidate))) {
+      seen.add(keyOf(candidate));
       questions.push(candidate);
     } else {
       // Last resort: vary the prompt so the set is always full.
