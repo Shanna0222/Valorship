@@ -189,6 +189,8 @@ export interface Student {
   badges_enabled?: boolean;
   /** How the teacher pronounces the first name, e.g. "Rayuh" (schema-name-pronunciation.sql; may be undefined pre-migration). Display name is unchanged. */
   name_pronunciation?: string | null;
+  /** Calm & Clear settings (schema-calm-clear.sql; may be undefined pre-migration). */
+  calm_clear?: Record<string, unknown> | null;
   created_at: string;
 }
 
