@@ -24,7 +24,7 @@ import { generateLesson } from '../../lib/lessons';
 import { IconCheck, IconSpeaker, IconStop } from '../ui';
 import {
   checkAnswer,
-  fridayTestCountForGrade,
+  fridayTestSubjectCountsForGrade,
   generatePracticeSet,
   type PracticeQuestion,
 } from '../../lib/practice';
@@ -53,8 +53,12 @@ import {
    this week's taught/practiced skills where available; a subject with no
    practice recorded this week falls back to the student's current
    grade-level skill for that subject, so no needed subject is ever
-   dropped. Questions reuse the aligned practice generator (taught facts
-   only). Retesting the same week is allowed: a fresh question set that
+   dropped. Question counts are PER SUBJECT (Shanna, Dec 18): important
+   subjects (core four, plus Spelling in elementary) get 10 each in
+   K–5, 15 each in 6–8, 20 each in 9–12; other subjects get 5/8/10.
+   Questions reuse the aligned practice generator (taught facts only),
+   spread across multiple skills per subject so large counts stay unique.
+   Retesting the same week is allowed: a fresh question set that
    avoids the last attempt's prompts, posting fresh grades as a Retest.
    No hints during the test; the student never sees correct answers.
    Mastery stays parent-only.
@@ -62,6 +66,17 @@ import {
 
 /** Subjects never on the Friday Test. */
 const EXCLUDED_SUBJECTS: Subject[] = ['Physical Education', 'Music'];
+
+/** Important subjects get the full per-subject count: the core four, plus
+    Spelling while it is an elementary subject (K–5). */
+function isImportantSubject(subject: Subject, grade: number): boolean {
+  return CORE_SUBJECTS.includes(subject) || (subject === 'Spelling' && grade <= 5);
+}
+
+function fridayCountForSubject(subject: Subject, grade: number): number {
+  const counts = fridayTestSubjectCountsForGrade(grade);
+  return isImportantSubject(subject, grade) ? counts.important : counts.other;
+}
 
 interface TestQuestion extends PracticeQuestion {
   skillId: string;
@@ -245,12 +260,24 @@ export default function FridayTest({
       gradeNumber(normalizeGrade(student.grade_level)),
     ).filter((s) => !EXCLUDED_SUBJECTS.includes(s));
     const savedSubjects = new Set((save.questions ?? []).map((q) => q.subject));
+    // Per-subject counts must match the current counts (important subjects
+    // 10/15/20, others 5/8/10 by grade) — a saved test built with the old
+    // spread-across-subjects counts is stale and starts over full-size.
+    const savedCounts = new Map<Subject, number>();
+    (save.questions ?? []).forEach((q) =>
+      savedCounts.set(q.subject, (savedCounts.get(q.subject) ?? 0) + 1),
+    );
+    const studentGradeForSave = gradeNumber(normalizeGrade(student.grade_level));
+    const countsStale = [...savedCounts.entries()].some(
+      ([subject, n]) => n !== fridayCountForSubject(subject, studentGradeForSave),
+    );
     if (
       save.weekOf !== weekKey ||
       !Array.isArray(save.questions) ||
       save.questions.length === 0 ||
       expectedSubjects.some((s) => !savedSubjects.has(s)) ||
-      [...savedSubjects].some((s) => EXCLUDED_SUBJECTS.includes(s))
+      [...savedSubjects].some((s) => EXCLUDED_SUBJECTS.includes(s)) ||
+      countsStale
     ) {
       clearAutosave(autosaveKey('friday', student.id));
       return;
@@ -350,42 +377,61 @@ export default function FridayTest({
     ];
   }, [studentGrade]);
 
-  /* Higher grade = longer Friday Test (K–2: 16, 3–5: 20, 6–8: 30,
-     9–12: 40 total), spread across ALL test subjects with the remainder
-     going to the core subjects first; at least 2 questions per subject. */
+  /* Per-subject counts (Shanna, Dec 18): important subjects (core four,
+     plus Spelling in K–5) get 10 questions each in K–5, 15 in 6–8, 20 in
+     9–12; every other tested subject gets 5 / 8 / 10. Older kids answer
+     more in every subject. */
+  const subjectCounts = fridayTestSubjectCountsForGrade(studentGrade);
   const testPlan = useMemo<SubjectPlan[]>(() => {
-    const total = fridayTestCountForGrade(studentGrade);
-    const base = Math.max(2, Math.floor(total / Math.max(testSubjects.length, 1)));
-    let remainder = Math.max(0, total - base * testSubjects.length);
     return testSubjects.map((subject) => {
-      const count = base + (remainder-- > 0 ? 1 : 0);
-      // 1. This week's taught/practiced skills in the subject, if any.
+      const count = fridayCountForSubject(subject, studentGrade);
+      // Spread the count across multiple skills (~5 questions per skill)
+      // so a 15- or 20-question subject never runs the generator dry or
+      // repeats prompts: this week's skills first, then the student's
+      // current/next skills, then same-grade catalog skills.
+      const targetSkills = Math.max(1, Math.ceil(count / 5));
+      const picked: Skill[] = [];
+      const pickedIds = new Set<string>();
+      const add = (skill: Skill | undefined) => {
+        if (!skill || pickedIds.has(skill.id) || picked.length >= targetSkills) return;
+        pickedIds.add(skill.id);
+        picked.push(skill);
+      };
       const week = weekSkills
         .filter((w) => w.skill.subject === subject)
         .map((w) => w.skill);
-      if (week.length > 0) {
-        return { subject, skills: week.slice(0, 3), source: 'week' as const, count };
+      week.forEach(add);
+      if (picked.length < targetSkills) {
+        recommendQueue(skills, studentSkills, subject, gradeBand, targetSkills + 2)
+          .map((r) => r.skill)
+          .forEach(add);
       }
-      // 2. Else the student's current grade-level skill(s) for the subject:
-      //    the recommendation queue (in-progress first, then next in path).
-      const queued = recommendQueue(skills, studentSkills, subject, gradeBand, 2).map(
-        (r) => r.skill,
-      );
-      if (queued.length > 0) {
-        return { subject, skills: queued, source: 'current' as const, count };
+      if (picked.length < targetSkills) {
+        skills
+          .filter((sk) => sk.subject === subject && sk.grade_band === gradeBand)
+          .sort((a, b) => a.sort_order - b.sort_order)
+          .forEach(add);
       }
-      // 3. Last resort (e.g. everything at grade mastered): nearest-grade
-      //    skills in the subject so the subject still appears on the test.
-      const nearest = skills
-        .filter((s) => s.subject === subject && s.grade_band)
-        .sort(
-          (a, b) =>
-            Math.abs(gradeNumber(a.grade_band) - studentGrade) -
-              Math.abs(gradeNumber(b.grade_band) - studentGrade) ||
-            a.sort_order - b.sort_order,
-        )
-        .slice(0, 2);
-      return { subject, skills: nearest, source: 'current' as const, count };
+      if (picked.length === 0) {
+        // Last resort (e.g. everything at grade mastered / no skill at
+        // grade): nearest-grade skills so the subject still appears.
+        skills
+          .filter((sk) => sk.subject === subject && sk.grade_band)
+          .sort(
+            (a, b) =>
+              Math.abs(gradeNumber(a.grade_band) - studentGrade) -
+                Math.abs(gradeNumber(b.grade_band) - studentGrade) ||
+              a.sort_order - b.sort_order,
+          )
+          .slice(0, targetSkills)
+          .forEach(add);
+      }
+      return {
+        subject,
+        skills: picked,
+        source: week.length > 0 ? ('week' as const) : ('current' as const),
+        count,
+      };
     });
   }, [testSubjects, weekSkills, skills, studentSkills, gradeBand, studentGrade]);
 
@@ -421,9 +467,13 @@ export default function FridayTest({
     const built: TestQuestion[] = [];
     const seenPrompts = new Set<string>();
     plannedSubjects.forEach((plan) => {
+      // Each skill only has to supply its share (~5) plus a buffer for
+      // dedupe/retest avoidance — well inside generator capacity, so no
+      // filler or repeated prompts even at 20 questions per subject.
+      const quota = Math.ceil(plan.count / plan.skills.length);
       const pools = plan.skills.map((skill) => ({
         skill,
-        questions: generatePracticeSet(skill, plan.count + 12),
+        questions: generatePracticeSet(skill, quota + 10),
         cursor: 0,
       }));
       let added = 0;
@@ -431,12 +481,12 @@ export default function FridayTest({
       // only if a subject's pool runs dry — the subject always appears.
       for (const avoidLast of [true, false]) {
         let guard = 0;
-        while (added < plan.count && guard < 400) {
+        while (added < plan.count && guard < 1000) {
           guard += 1;
           const pool = pools[added % pools.length];
           const candidate = pool.questions[pool.cursor % pool.questions.length];
           pool.cursor += 1;
-          const key = `${candidate.prompt}|${candidate.speakText ?? ''}`;
+          const key = `${candidate.prompt}|${candidate.speakText ?? ''}|${candidate.passage ?? ''}`;
           if (seenPrompts.has(key)) continue;
           if (avoidLast && lastPrompts.has(key)) continue;
           seenPrompts.add(key);
@@ -451,7 +501,7 @@ export default function FridayTest({
         if (added >= plan.count) break;
         pools.forEach((pool) => {
           pool.cursor = 0;
-          pool.questions = generatePracticeSet(pool.skill, plan.count + 12);
+          pool.questions = generatePracticeSet(pool.skill, quota + 10);
         });
       }
     });
@@ -542,7 +592,9 @@ export default function FridayTest({
     try {
       localStorage.setItem(
         lastPromptsKey,
-        JSON.stringify(questions.map((q) => `${q.prompt}|${q.speakText ?? ''}`)),
+        JSON.stringify(
+          questions.map((q) => `${q.prompt}|${q.speakText ?? ''}|${q.passage ?? ''}`),
+        ),
       );
     } catch {
       /* storage full/blocked — retest still works, just may repeat a prompt */
@@ -768,9 +820,11 @@ export default function FridayTest({
               Friday Test
             </h2>
             <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-navy-100">
-              Every {gradeBand} subject except Physical Education and Music — core subjects
-              first. Questions come from what {student.first_name} learned this week where
-              practiced, and from the current grade skill in any subject not practiced yet.
+              Every {gradeBand} subject except Physical Education and Music — important
+              subjects first, {subjectCounts.important} questions each; other subjects{' '}
+              {subjectCounts.other} each. Questions come from what {student.first_name} learned
+              this week where practiced, and from current grade skills in any subject not
+              practiced yet.
             </p>
           </div>
           {isFriday && (
@@ -812,11 +866,19 @@ export default function FridayTest({
                       <span className="min-w-0">
                         <span className="block font-semibold text-navy-900">
                           {plan.subject}
-                          {CORE_SUBJECTS.includes(plan.subject) ? ' · core' : ''}
+                          {isImportantSubject(plan.subject, studentGrade)
+                            ? ' · important'
+                            : ''}
                         </span>
                         <span className="text-sm text-navy-500">
                           {plan.skills.length > 0
-                            ? plan.skills.map((s) => s.name).join(' · ')
+                            ? plan.skills
+                                .slice(0, 2)
+                                .map((s) => s.name)
+                                .join(' · ') +
+                              (plan.skills.length > 2
+                                ? ` · +${plan.skills.length - 2} more skill${plan.skills.length > 3 ? 's' : ''}`
+                                : '')
                             : 'No skill in the catalog yet for this subject'}
                         </span>
                       </span>
@@ -845,6 +907,12 @@ export default function FridayTest({
                     — those subjects cannot be tested until their skills are added.
                   </p>
                 )}
+                <p className="mt-5 rounded-2xl bg-navy-50 px-4 py-3 text-[15px] font-semibold text-navy-800 ring-1 ring-navy-100">
+                  Total: {plannedQuestionCount} questions —{' '}
+                  {plannedSubjects
+                    .map((plan) => `${plan.subject} ${plan.count}`)
+                    .join(' · ')}
+                </p>
                 <button
                   type="button"
                   onClick={buildTest}
