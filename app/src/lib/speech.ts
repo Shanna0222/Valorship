@@ -302,9 +302,34 @@ export function pickVoice(
   return resolveVoice(voices, preferredURI).voice;
 }
 
+/* Names the browser voice mispronounces, respelled the way they should
+   sound. Applied ONLY to spoken text (cleanForSpeech is the single choke
+   point every speak() call passes through) — the name on screen, in
+   grades, and everywhere else stays spelled correctly.
+   Rhea is pronounced "ray-ah" (Shanna, Dec 17); voices tend to say
+   "ree-uh". Word-boundary match, so names merely containing it
+   (Rheanna) are untouched; possessives keep their 's ("Ray-ah's"). */
+const SPOKEN_NAME_FIXES: Array<{ written: RegExp; spoken: string }> = [
+  { written: /\bRhea\b/gi, spoken: 'Ray-ah' },
+];
+
+function fixSpokenNames(text: string): string {
+  let result = text;
+  for (const { written, spoken } of SPOKEN_NAME_FIXES) {
+    result = result.replace(written, (match) =>
+      match === match.toUpperCase()
+        ? spoken.toUpperCase()
+        : match[0] === match[0].toLowerCase()
+          ? spoken.toLowerCase()
+          : spoken,
+    );
+  }
+  return result;
+}
+
 /** Turn written math/symbols into words a voice can say naturally. */
 export function cleanForSpeech(text: string): string {
-  return text
+  return fixSpokenNames(text)
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/[*#`>|~^\\]/g, ' ')
