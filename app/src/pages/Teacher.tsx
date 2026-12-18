@@ -2273,7 +2273,7 @@ export default function Teacher() {
                             <h3 className="mb-3 font-display text-xl font-semibold text-navy-900">
                               👀 Look at the picture
                             </h3>
-                            <LessonVisual visual={lesson.visual} />
+                            <LessonVisual visual={lesson.visual} studentId={selectedStudent} />
                           </div>
                         )}
 
