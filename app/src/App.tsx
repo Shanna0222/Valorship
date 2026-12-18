@@ -14,6 +14,7 @@ import Skills from './pages/Skills';
 import Reports from './pages/Reports';
 import Rewards from './pages/Rewards';
 import AvatarSample from './pages/AvatarSample';
+import GarageSample from './pages/GarageSample';
 import Teacher from './pages/Teacher';
 import StudentHome from './pages/StudentHome';
 import TesterStats from './pages/TesterStats';
@@ -66,6 +67,7 @@ export default function App() {
         <Route path="teacher" element={<Teacher />} />
         <Route path="rewards" element={<Rewards />} />
         <Route path="avatar-sample" element={<AvatarSample />} />
+        <Route path="garage-sample" element={<GarageSample />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
