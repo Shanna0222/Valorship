@@ -1,6 +1,6 @@
 import type { Skill } from './types';
 import { gradeNumber } from './teacher';
-import { getTaughtFacts, type LessonFact, type LessonVisualSpec } from './lessons';
+import { getTaughtFacts, hasWords, type LessonFact, type LessonVisualSpec } from './lessons';
 import { courseSkillByCode } from './courseCatalog';
 import { movementStep } from './movement';
 
@@ -660,8 +660,8 @@ function mathWordProblem(grade: number): PracticeQuestion {
 }
 
 function mathQuestion(skill: Skill, grade: number): PracticeQuestion {
-  const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
-  const has = (...words: string[]) => words.some((w) => text.includes(w));
+  const text = `${skill.name} ${skill.teaching_objective ?? ''}`.toLowerCase();
+  const has = (...words: string[]) => hasWords(text, ...words);
 
   if (has('word problem')) return mathWordProblem(grade);
   if (has('division', 'divide', 'equal sharing', 'quotient')) return mathDivide(grade);
@@ -840,7 +840,7 @@ const researchBank: BankItem[] = [
 
 export function elaQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
-  const has = (...words: string[]) => words.some((w) => text.includes(w));
+  const has = (...words: string[]) => hasWords(text, ...words);
 
   if (has('phonics', 'phonemic', 'phonological', 'alphabet', 'letter', 'sound', 'rhyme', 'syllable', 'blend', 'vowel')) {
     return bankQuestion(phonicsBank);
@@ -966,7 +966,7 @@ const sciencePracticesBank: BankItem[] = [
 
 export function scienceQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
-  const has = (...words: string[]) => words.some((w) => text.includes(w));
+  const has = (...words: string[]) => hasWords(text, ...words);
 
   if (has('chemistry', 'chemical', 'atom', 'element', 'periodic', 'acid', 'molecule')) return bankQuestion(chemistryBank);
   if (has('physics', 'force', 'motion', 'energy transfer', 'wave', 'electric', 'circuit', 'newton')) {
@@ -1038,7 +1038,7 @@ const economicsBank: BankItem[] = [
 
 export function socialQuestion(skill: Skill, grade: number): PracticeQuestion {
   const text = `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''}`.toLowerCase();
-  const has = (...words: string[]) => words.some((w) => text.includes(w));
+  const has = (...words: string[]) => hasWords(text, ...words);
 
   if (has('geography', 'map', 'continent', 'landform', 'region', 'environment')) return bankQuestion(geographyBank);
   if (has('civic', 'government', 'constitution', 'citizen', 'community', 'law', 'rights')) return bankQuestion(civicsBank);
@@ -1185,7 +1185,13 @@ function taughtFactsSet(skill: Skill, count: number): PracticeQuestion[] {
   while (questions.length < count && guard < count * 40 && facts.length > 0) {
     guard += 1;
     const idx = questions.length;
-    const fact = facts[idx % facts.length];
+    // Complete-set lessons (more facts than questions): sample evenly across
+    // the WHOLE set — first, middle, and last items all get practiced,
+    // never only the first few facts.
+    const fact =
+      facts.length > count
+        ? facts[Math.min(facts.length - 1, Math.floor(((idx + 0.5) * facts.length) / count))]
+        : facts[idx % facts.length];
     const template = Math.floor(idx / facts.length) + (idx % 2);
     const candidate = factQuestion(facts, fact, template + guard % 3);
     if (seen.has(candidate.prompt)) continue;
@@ -1254,15 +1260,19 @@ function spellingSet(skill: Skill, count: number): PracticeQuestion[] {
 function typingSet(skill: Skill, count: number): PracticeQuestion[] {
   const course = courseSkillByCode(skill.skill_code);
   if (!course) return taughtFactsSet(skill, count);
-  const drills = [
+  const drills =
+    course.code === 'TYP-4-02'
+      ? // All 50 common words, typed in their five taught groups of ten.
+        getTaughtFacts(skill).map((f) => f.definition)
+      : [
     'the quick brown fox jumps over the lazy dog',
     'asdf jkl; asdf jkl; fj fj dk dk sl sl',
     'pack my box with five dozen liquor jugs',
     'we can type fast and well with practice',
     'home row fingers rest and reach and return',
     'accuracy first then speed will follow you',
-  ];
-  const questions: PracticeQuestion[] = drills.slice(0, 4).map((d) => ({
+        ];
+  const questions: PracticeQuestion[] = drills.slice(0, course.code === 'TYP-4-02' ? 5 : 4).map((d) => ({
     ...textQ(
       `Typing drill — type this exactly, fingers on home row: "${d}"`,
       d,

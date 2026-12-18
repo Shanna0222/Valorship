@@ -35,7 +35,16 @@ export type LessonVisualSpec =
   | { kind: 'musicStaff'; caption: string }
   | { kind: 'sceneLabels'; caption: string }
   | { kind: 'movement'; caption: string; steps?: MovementStep[] }
-  | { kind: 'wordTiles'; words: string[]; caption: string };
+  | { kind: 'wordTiles'; words: string[]; caption: string }
+  | {
+      kind: 'fullSet';
+      title: string;
+      groups: {
+        title: string;
+        items: { label: string; note: string; swatch?: string; icon?: string }[];
+      }[];
+      caption: string;
+    };
 
 export interface LessonVocab {
   word: string;
@@ -122,6 +131,19 @@ function frac(n: number, d: number): string {
   return `${n}⁄${d}`;
 }
 
+/**
+ * Keyword match on word boundaries (stem allowed: 'count' matches
+ * 'counting'). Plain substring matching hijacked lessons — e.g. 'ratio'
+ * inside 'Operations and Algebraic Thinking' sent 58 math skills to a
+ * mean/median lesson. Never match inside another word.
+ */
+export function hasWords(text: string, ...words: string[]): boolean {
+  return words.some((w) => {
+    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return new RegExp(`\\b${escaped}`, 'i').test(text);
+  });
+}
+
 function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1);
 }
@@ -130,8 +152,35 @@ function lowerFirst(s: string): string {
    MATH
 =========================================================================== */
 
+const NUMBER_WORDS = [
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+  'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty',
+];
+
 function mathCounting(c: Ctx): LessonDraft {
   const total = c.grade === 0 ? c.ri(6, 10) : c.ri(11, 20);
+  // The complete sequence this skill promises — taught in full, never part.
+  const range: [number, number] | null = /0\s*(?:-|–|through|to)\s*10/.test(c.text)
+    ? [0, 10]
+    : /count (?:forward|aloud).*20|count to 20|1\s*(?:-|–|through|to)\s*20/.test(c.text)
+      ? [1, 20]
+      : /1\s*(?:-|–)\s*5\b|within 5|up to five/.test(c.text)
+        ? [1, 5]
+        : /1\s*(?:-|–)\s*10|up to (?:10|ten)|count.*10 objects/.test(c.text)
+          ? [1, 10]
+          : null;
+  const sequence = range
+    ? Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i)
+    : [];
+  const sequenceFacts: LessonFact[] = sequence.map((n) => ({
+    term: String(n),
+    definition: `${NUMBER_WORDS[n]} — the number word for ${n}`,
+    example: n === 0 ? '0 means none — an empty set' : `${'●'.repeat(n)} = ${n} (${NUMBER_WORDS[n]})`,
+    nonExample:
+      n < (range?.[1] ?? n)
+        ? `${n + 1} is ${NUMBER_WORDS[n + 1]}, one more than ${n}`
+        : `${n - 1} is ${NUMBER_WORDS[n - 1]}, one less than ${n}`,
+  }));
   return {
     hook: `${c.name}, imagine you dumped a jar of buttons on the table and someone asks, "How many are there?" Guessing is risky — today you learn the counting trick that gets it right every single time.`,
     vocabulary: [
@@ -140,7 +189,14 @@ function mathCounting(c: Ctx): LessonDraft {
       { word: 'one-to-one', definition: 'one touch and one number word for each object, no skipping, no double-counting' },
     ],
     strategyName: 'Touch, move, and say',
+    facts: sequenceFacts.length ? sequenceFacts : undefined,
     teachSteps: [
+      ...(sequence.length
+        ? [
+            `First, learn the whole count sequence for this lesson, in order: ${sequence.join(', ')}. Say it out loud together, pointing to each number in the picture.`,
+            `Now say the number words: ${sequence.map((n) => NUMBER_WORDS[n]).join(', ')}. ${range && range[0] === 0 ? 'Zero means none — an empty set.' : ''}`,
+          ]
+        : []),
       'Line the objects up or spread them out so you can see every one.',
       'Touch (or move) the first object and say "1". Touch the next and say "2". Keep going in order — each object gets exactly one number word.',
       'Moving each counted object to a "done" pile stops you from counting it twice.',
@@ -168,7 +224,23 @@ function mathCounting(c: Ctx): LessonDraft {
         answer: '5 crayons — Sam skipped 4',
       },
     ],
-    visual: { kind: 'array', rows: 1, cols: Math.min(total, 10), caption: `Touch each dot once as you count. The last number you say is the total.` },
+    visual: sequence.length
+      ? {
+          kind: 'fullSet',
+          title: `Count ${range![0]} to ${range![1]} — the whole sequence`,
+          groups: [
+            {
+              title: 'Every number in this lesson',
+              items: sequence.map((n) => ({
+                label: String(n),
+                note: NUMBER_WORDS[n],
+                icon: n === 0 ? '∅' : '●'.repeat(Math.min(n, 10)),
+              })),
+            },
+          ],
+          caption: `👀 Look at the picture: point to each number and say its word in order — ${sequence.join(', ')}. The last number you say when counting objects is the total.`,
+        }
+      : { kind: 'array', rows: 1, cols: Math.min(total, 10), caption: `Touch each dot once as you count. The last number you say is the total.` },
     guided: [
       {
         prompt: `Count the dots in the picture above, touching each one. How many are there?`,
@@ -686,7 +758,7 @@ function mathGeometry(c: Ctx): LessonDraft {
 }
 
 function mathTimeMoney(c: Ctx): LessonDraft {
-  const isTime = /time|clock|elapsed|hour|minute/.test(c.text);
+  const isTime = hasWords(c.text, 'time', 'clock', 'elapsed', 'hour', 'minute');
   if (isTime) {
     const hour = c.ri(2, 9);
     const minute = c.pick([0, 15, 30, 45] as const);
@@ -753,6 +825,39 @@ function mathTimeMoney(c: Ctx): LessonDraft {
         { mistake: 'Counting clock numbers as minutes (pointing at 3 = 3 minutes).', fix: 'Each number is 5 minutes: 3 means 15 minutes.' },
       ],
       parentTip: 'Hands-on: use a real analog clock or a paper plate clock. Set times for real events — lunch, bedtime — and ask "how long until…?" during the day.',
+    };
+  }
+  if (hasWords(c.text, 'measure', 'length', 'mass', 'liquid volume', 'unit', 'longer', 'shorter', 'heavier', 'capacity')) {
+    return {
+      hook: `${c.name}, measuring answers "how long, how heavy, how much?" — but only if we measure carefully, with the same-size units, starting at zero.`,
+      vocabulary: [
+        { word: 'length', definition: 'how long something is from one end to the other' },
+        { word: 'unit', definition: 'the standard amount we count with — inches, feet, centimeters, grams, liters' },
+        { word: 'mass', definition: 'how much matter something has, measured in grams or kilograms' },
+        { word: 'capacity / liquid volume', definition: 'how much liquid a container holds, measured in milliliters or liters' },
+      ],
+      strategyName: 'Same-size units, start at zero, count carefully',
+      teachSteps: [
+        'Choose the right unit: length in inches/feet or centimeters/meters, mass in grams/kilograms, liquid volume in milliliters/liters.',
+        'Line up the zero mark with one end. No gaps and no overlaps between units.',
+        'Count the units to the other end — that count, with its unit, is the measurement.',
+        'To compare, measure both the same way, then say longer/shorter, heavier/lighter, or more/less capacity — with numbers as proof.',
+        'Conversions: 12 inches = 1 foot, 100 centimeters = 1 meter, 1,000 grams = 1 kilogram, 1,000 milliliters = 1 liter.',
+      ],
+      workedExamples: [
+        { title: 'Watch me measure length', problem: 'A ribbon measures 24 inches. How many feet is that?', steps: ['12 inches make 1 foot.', '24 ÷ 12 = 2.', 'The ribbon is 2 feet long.'], answer: '2 feet' },
+        { title: 'Watch me compare', problem: 'Pencil A is 14 cm, pencil B is 11 cm. Which is longer, and by how much?', steps: ['Both measured in centimeters — same unit, fair comparison.', '14 − 11 = 3.', 'Pencil A is longer by 3 cm.'], answer: 'A, by 3 cm' },
+      ],
+      visual: { kind: 'numberLine', min: 0, max: 15, marks: [0, 11, 14], caption: 'A ruler is a number line: start at 0, count same-size units. Pencil B ends at 11 cm, pencil A at 14 cm — A is longer.' },
+      guided: [
+        { prompt: 'How many centimeters are in 2 meters?', hint: '100 cm in each meter.', answer: '200 cm', explanation: '2 × 100 = 200 centimeters.' },
+        { prompt: 'A book is 9 inches, a notebook is 11 inches. Which is shorter?', hint: 'Compare the numbers in the same unit.', answer: 'the book (9 inches)', explanation: '9 < 11, so the book is shorter.' },
+      ],
+      mistakes: [
+        { mistake: 'Starting at 1 instead of 0 on a ruler.', fix: 'Zero lines up with the end — always.' },
+        { mistake: 'Comparing measurements in different units.', fix: 'Convert to the same unit first, then compare.' },
+      ],
+      parentTip: 'Hands-on: measure real objects with a ruler and tape, weigh with a kitchen scale, and pour water between containers to compare capacity.',
     };
   }
   const quarters = c.ri(2, 3);
@@ -828,7 +933,7 @@ function mathTimeMoney(c: Ctx): LessonDraft {
 }
 
 function mathAlgebraData(c: Ctx): LessonDraft {
-  const isData = /mean|median|probability|statistics|data|graph|ratio|percent|proportion/.test(c.text);
+  const isData = hasWords(c.text, 'mean', 'median', 'probability', 'statistics', 'data', 'graph', 'ratio', 'percent', 'proportion');
   if (isData) {
     const values = [c.ri(4, 8), c.ri(6, 10), c.ri(8, 12), c.ri(10, 14)];
     const sum = values.reduce((a, b) => a + b, 0);
@@ -1045,7 +1150,7 @@ interface ContentConfig {
 function contentLesson(config: ContentConfig): LessonDraft {
   return {
     hook: config.hook,
-    vocabulary: config.facts.slice(0, 4).map((f) => ({ word: f.term, definition: f.definition })),
+    vocabulary: config.facts.map((f) => ({ word: f.term, definition: f.definition })),
     facts: config.facts,
     strategyName: config.strategyName,
     teachSteps: [
@@ -1058,7 +1163,7 @@ function contentLesson(config: ContentConfig): LessonDraft {
     visual: config.visual ?? {
       kind: 'diagram',
       title: config.visualTitle,
-      items: config.facts.slice(0, 6).map((f) => ({ label: f.term, note: f.example })),
+      items: config.facts.map((f) => ({ label: f.term, note: f.example })),
       caption: 'Keep this picture in mind — every practice question comes from these facts you just learned.',
     },
     guided: config.guided,
@@ -1076,7 +1181,7 @@ function fact(term: string, definition: string, example: string, nonExample: str
 
 function scienceLesson(c: Ctx): LessonDraft {
   const t = c.text;
-  const has = (...w: string[]) => w.some((x) => t.includes(x));
+  const has = (...w: string[]) => hasWords(t, ...w);
 
   if (has('life cycle')) {
     return contentLesson({
@@ -1118,6 +1223,89 @@ function scienceLesson(c: Ctx): LessonDraft {
     });
   }
 
+  if (has('plant parts', 'animal parts', 'plant and animal needs', 'pollination', 'seed dispersal', 'diversity of life', 'habitat')) {
+    return contentLesson({
+      hook: `${c.name}, living things have parts that help them survive, and needs that must be met. Today we name the parts and the needs — all of them.`,
+      strategyName: 'Name the part, tell its job, name the need',
+      intro: ['Plants and animals are built for survival: every part has a job, and every living thing needs food, water, air, and shelter or space.'],
+      facts: [
+        fact('roots', 'plant parts underground that take in water and hold the plant', 'roots drinking water from soil', 'leaves catching sunlight'),
+        fact('stem', 'the plant part that holds it up and carries water to the leaves', 'a sunflower stem standing tall', 'roots underground'),
+        fact('leaves', 'plant parts that catch sunlight to make food', 'green leaves in the sun', 'flowers making seeds'),
+        fact('flower', 'the plant part that makes seeds, often with help from pollinators', 'a bee visiting a flower', 'a root taking in water'),
+        fact('pollination', 'moving pollen so a plant can make seeds', 'bees carrying pollen flower to flower', 'wind blowing leaves off a tree'),
+        fact('seed dispersal', 'spreading seeds to new places to grow', 'seeds carried by wind, water, or animals', 'a seed staying in the fruit forever'),
+        fact('basic needs', 'food, water, air, and shelter or space every living thing needs', 'a rabbit needs food, water, air, and a burrow', 'a toy or a television'),
+        fact('habitat', 'the place where a living thing lives and meets its needs', 'a pond habitat for frogs', 'a single rock with nothing living'),
+      ],
+      workedExamples: [
+        { title: 'Watch me name plant parts', problem: 'Name the parts of a sunflower and each job.', steps: ['Roots take in water.', 'Stem holds it up and carries water.', 'Leaves catch sunlight to make food.', 'Flower makes seeds with pollinators’ help.'], answer: 'roots, stem, leaves, flower' },
+        { title: 'Watch me check needs', problem: 'What does a frog need from its pond habitat?', steps: ['Food: insects. Water: the pond. Air: breathing at the surface.', 'Shelter/space: plants and mud to hide in.'], answer: 'food, water, air, shelter' },
+      ],
+      visualTitle: 'Plant parts and living needs',
+      guided: [
+        { prompt: 'Which plant part takes in water from the soil?', hint: 'It grows underground.', answer: 'roots', explanation: 'Roots take in water and hold the plant in place.' },
+        { prompt: 'Name the four basic needs of living things.', hint: 'Food, water, air, and…', answer: 'food, water, air, shelter/space', explanation: 'Every living thing needs food, water, air, and shelter or space.' },
+      ],
+      mistakes: [{ mistake: 'Saying plants do not need air or water because they make food.', fix: 'Plants need light, water, and air to make food and grow.' }],
+      parentTip: 'Hands-on: look at a real plant together and point to roots (in soil), stem, leaves, and flower; then list what a pet or wild animal needs each day.',
+    });
+  }
+  if (has('material', 'observable property', 'properties of', 'earth materials', 'heating', 'cooling', 'reversible')) {
+    return contentLesson({
+      hook: `${c.name}, scientists describe materials by their properties — how they look, feel, and behave — then choose the right material for each job.`,
+      strategyName: 'Observe properties, then choose for the purpose',
+      intro: ['A property is something you can observe or measure: size, color, texture, hardness, flexibility, whether it absorbs water, and how heating or cooling changes it.'],
+      facts: [
+        fact('property', 'something about a material you can observe or measure', 'color, texture, hardness, flexibility', 'a guess with no observation'),
+        fact('texture', 'how a surface feels: rough, smooth, bumpy, soft', 'sandpaper is rough; glass is smooth', 'the color red'),
+        fact('hardness', 'how hard or soft a material is', 'a rock is hard; a sponge is soft', 'a material’s color'),
+        fact('flexibility', 'how easily a material bends without breaking', 'rubber bends; a ruler flexes a little', 'glass shattering'),
+        fact('absorbency', 'how well a material soaks up water', 'a sponge absorbs water', 'plastic sheds water'),
+        fact('heating and cooling', 'temperature changes can change materials, sometimes reversibly', 'ice melts when heated and freezes again when cooled', 'burning wood cannot be undone'),
+        fact('reversible change', 'a change that can be undone', 'melting and refreezing ice', 'baking a cake'),
+        fact('choose for a purpose', 'picking a material whose properties fit the job', 'a raincoat from waterproof material', 'a paper boat for crossing a lake'),
+      ],
+      workedExamples: [
+        { title: 'Watch me choose a material', problem: 'Which material for a rain hat: sponge or plastic? Why?', steps: ['A rain hat must shed water, not absorb it.', 'Sponge absorbs; plastic is waterproof.', 'Choose plastic — its property fits the purpose.'], answer: 'plastic, because it is waterproof' },
+        { title: 'Watch me test reversible', problem: 'Ice melts in the sun, then the water freezes overnight. Reversible?', steps: ['Heating melted it; cooling froze it back.', 'The change was undone, so it is reversible.'], answer: 'yes, reversible' },
+      ],
+      visualTitle: 'Material properties',
+      guided: [
+        { prompt: 'Which property tells how a surface feels?', hint: 'Rough or smooth…', answer: 'texture', explanation: 'Texture is how a surface feels.' },
+        { prompt: 'Is melting butter reversible? What undoes it?', hint: 'Cooling…', answer: 'yes — cooling hardens it again', explanation: 'Heating melts butter; cooling reverses the change.' },
+      ],
+      mistakes: [{ mistake: 'Choosing a material by looks only.', fix: 'Match the property to the job: waterproof, strong, flexible, absorbent.' }],
+      parentTip: 'Hands-on: sort household materials by texture, hardness, and flexibility; test which absorbs water and which sheds it.',
+    });
+  }
+  if (has('season', 'daylight')) {
+    return contentLesson({
+      hook: `${c.name}, the year turns through four seasons — spring, summer, fall, and winter — and the daylight changes with them. Today we learn all four.`,
+      strategyName: 'Four seasons, in order, with their clues',
+      intro: ['Seasons repeat in order: spring, summer, fall (autumn), winter. Weather, daylight, plants, animals, and clothing change with each season.'],
+      facts: [
+        fact('spring', 'the season of new growth, rain, and warming days', 'buds open, baby animals are born, light jackets', 'snow and bare trees'),
+        fact('summer', 'the warmest season with the longest daylight', 'long sunny days, swimming, shorts', 'early darkness and coats'),
+        fact('fall (autumn)', 'the season when leaves change color and fall, days cool and shorten', 'orange leaves, harvest, sweaters', 'new buds and baby birds'),
+        fact('winter', 'the coldest season with the shortest daylight', 'snow in many places, bare trees, heavy coats', 'long hot days'),
+        fact('daylight', 'the hours of sunlight in a day — longest in summer, shortest in winter', 'summer evenings stay light late', 'the same daylight all year'),
+        fact('seasonal change', 'how plants, animals, and people adjust as seasons turn', 'animals grow thick fur; people wear coats in winter', 'nothing changing all year'),
+      ],
+      workedExamples: [
+        { title: 'Watch me read season clues', problem: 'Leaves are orange and falling, evenings get dark earlier, and you wear a sweater. Which season?', steps: ['Colored falling leaves = fall.', 'Shortening daylight and cooler air agree.', 'The season is fall (autumn).'], answer: 'fall' },
+        { title: 'Watch me order the year', problem: 'Put the seasons in order starting with spring.', steps: ['Spring, then summer.', 'Then fall, then winter.', 'Then spring again — the cycle repeats.'], answer: 'spring, summer, fall, winter' },
+      ],
+      visualTitle: 'The four seasons',
+      visual: { kind: 'cycle', title: 'Seasons of the year', stages: [{ label: 'Spring', icon: '🌸' }, { label: 'Summer', icon: '☀️' }, { label: 'Fall', icon: '🍂' }, { label: 'Winter', icon: '❄️' }], caption: '👀 Look at the picture: spring → summer → fall → winter, then it repeats. Daylight is longest in summer, shortest in winter.' },
+      guided: [
+        { prompt: 'Which season has the longest daylight?', hint: 'The warmest season…', answer: 'summer', explanation: 'Summer days have the most hours of sunlight.' },
+        { prompt: 'What season comes right after fall?', hint: 'Spring, summer, fall, …', answer: 'winter', explanation: 'The order is spring, summer, fall, winter.' },
+      ],
+      mistakes: [{ mistake: 'Thinking seasons are the same everywhere on Earth at once.', fix: 'When it is summer in the north, it is winter in the south.' }],
+      parentTip: 'Hands-on: keep a simple season journal — draw the same tree, note daylight and clothing each season.',
+    });
+  }
   if (has('trait', 'adaptation')) {
     return contentLesson({
       hook: `${c.name}, a duck has webbed feet and a cactus has thick skin that holds water. Those are not accidents — they are traits that help living things survive where they live.`,
@@ -1636,7 +1824,7 @@ function scienceLesson(c: Ctx): LessonDraft {
 
 function socialLesson(c: Ctx): LessonDraft {
   const t = c.text;
-  const has = (...w: string[]) => w.some((x) => t.includes(x));
+  const has = (...w: string[]) => hasWords(t, ...w);
 
   if (has('map', 'compass', 'direction', 'symbol', 'geography') && !has('landform')) {
     return contentLesson({
@@ -1733,6 +1921,32 @@ function socialLesson(c: Ctx): LessonDraft {
     });
   }
 
+  if (has('community helpers', 'family and community roles', 'location words', 'describe locations', 'rules, fairness')) {
+    return contentLesson({
+      hook: `${c.name}, communities are people helping people. Today we name the helpers, their jobs, and the location words that tell where things are.`,
+      strategyName: 'Who helps, how they help, where things are',
+      intro: ['Family members, classmates, teachers, and community helpers each have roles and responsibilities. Location words — beside, near, between, above, below — describe where things are.'],
+      facts: [
+        fact('community helper', 'a person whose job helps the community', 'firefighter, doctor, teacher, mail carrier, police officer, farmer', 'a person who never helps anyone'),
+        fact('role', 'the job or part a person has in a group', 'a teacher’s role is to teach', 'a role with no responsibilities'),
+        fact('responsibility', 'something you are trusted to do', 'a student’s responsibility: listen and do work carefully', 'ignoring your job'),
+        fact('family roles', 'ways family members care for each other', 'parents provide food and safety; children help and learn', 'nobody helping at home'),
+        fact('rules and fairness', 'rules keep people safe and fair; fairness means treating people justly', 'taking turns and listening in class', 'pushing ahead of everyone'),
+        fact('location words', 'words that tell where something is: beside, near, between, above, below, behind', 'the book is beside the lamp, between two chairs', 'words that tell a color'),
+      ],
+      workedExamples: [
+        { title: 'Watch me name helpers', problem: 'Name three community helpers and how each helps.', steps: ['Firefighter: puts out fires and rescues people.', 'Doctor: helps sick people get well.', 'Teacher: helps students learn.'], answer: 'firefighter, doctor, teacher' },
+        { title: 'Watch me use location words', problem: 'Describe where the cat is: under the table, beside the chair.', steps: ['Location words: under, beside.', 'Sentence: The cat is under the table, beside the chair.'], answer: 'under the table, beside the chair' },
+      ],
+      visualTitle: 'Helpers and location words',
+      guided: [
+        { prompt: 'Who helps put out fires in a community?', hint: 'They drive a red truck…', answer: 'firefighter', explanation: 'Firefighters put out fires and rescue people.' },
+        { prompt: 'Use a location word: The ball is ___ the box. (beside / purple)', hint: 'Which word tells where?', answer: 'beside', explanation: 'Beside is a location word; purple is a color.' },
+      ],
+      mistakes: [{ mistake: 'Naming a helper without saying how they help.', fix: 'Always add the job: helper + how they help.' }],
+      parentTip: 'Hands-on: walk your neighborhood naming helpers and services; play a location-word game hiding a toy beside, between, and behind objects.',
+    });
+  }
   if (has('communit', 'urban', 'rural', 'suburban', 'region')) {
     return contentLesson({
       hook: `${c.name}, some people live where buildings tower and buses rush by; others live where fields stretch to the horizon. Communities come in types, and regions are bigger areas that share features.`,
@@ -2046,9 +2260,86 @@ function socialLesson(c: Ctx): LessonDraft {
 
 /* --------------------------- Reading / Language Arts ---------------------- */
 
+const ALPHABET: [string, string, string][] = [
+  ['A', 'ay', 'apple'], ['B', 'bee', 'bat'], ['C', 'see', 'cat'], ['D', 'dee', 'dog'],
+  ['E', 'ee', 'egg'], ['F', 'ef', 'fish'], ['G', 'jee', 'goat'], ['H', 'aitch', 'hat'],
+  ['I', 'eye', 'igloo'], ['J', 'jay', 'jam'], ['K', 'kay', 'kite'], ['L', 'el', 'lion'],
+  ['M', 'em', 'map'], ['N', 'en', 'nest'], ['O', 'oh', 'otter'], ['P', 'pee', 'pig'],
+  ['Q', 'cue', 'queen'], ['R', 'ar', 'red'], ['S', 'ess', 'sun'], ['T', 'tee', 'top'],
+  ['U', 'you', 'umbrella'], ['V', 'vee', 'van'], ['W', 'double-you', 'water'], ['X', 'ex', 'box'],
+  ['Y', 'why', 'yellow'], ['Z', 'zee', 'zip'],
+];
+
 function elaLesson(c: Ctx): LessonDraft {
   const t = c.text;
-  const has = (...w: string[]) => w.some((x) => t.includes(x));
+  const has = (...w: string[]) => hasWords(t, ...w);
+
+  if (has('uppercase letters', 'lowercase letters', 'letter recognition')) {
+    const lower = has('lowercase') && !has('uppercase');
+    const facts = ALPHABET.map(([upper, name, word], i) => {
+      const shown = lower ? upper.toLowerCase() : upper;
+      const other = ALPHABET[(i + 1) % 26][0];
+      return fact(
+        shown,
+        `the letter ${shown} — its name sounds like “${name}”; its ${lower ? 'uppercase' : 'lowercase'} partner is ${lower ? upper : upper.toLowerCase()}`,
+        `${word} starts with ${shown}`,
+        `${other} is a different letter`,
+      );
+    });
+    return contentLesson({
+      hook: `${c.name}, today we learn every letter — all 26, ${lower ? 'lowercase a to z' : 'uppercase A to Z'}. Point to each letter in the picture and say its name out loud.`,
+      strategyName: 'See it, say its name, match its partner',
+      intro: [
+        `Here is the whole alphabet in order: ${ALPHABET.map(([u]) => (lower ? u.toLowerCase() : u)).join(' ')}.`,
+        'Learn it in small groups: first 7 letters, next 7, next 6, last 6. Say each letter name, then find its partner letter.',
+      ],
+      facts,
+      workedExamples: [
+        {
+          title: 'Watch me name letters in order',
+          problem: `Name the first letters: ${lower ? 'a, b, c, d' : 'A, B, C, D'}.`,
+          steps: [
+            `Point and say: ${lower ? 'a (ay), b (bee), c (see), d (dee)' : 'A (ay), B (bee), C (see), D (dee)'}.`,
+            'Each letter has its own shape and its own name.',
+          ],
+          answer: lower ? 'a, b, c, d' : 'A, B, C, D',
+        },
+        {
+          title: 'Watch me match partners',
+          problem: `What is the ${lower ? 'uppercase' : 'lowercase'} partner of ${lower ? 'm' : 'M'}?`,
+          steps: [
+            'M and m are partners — same letter, two shapes.',
+            `So ${lower ? 'm matches M' : 'M matches m'}.`,
+          ],
+          answer: lower ? 'M' : 'm',
+        },
+      ],
+      visualTitle: lower ? 'Lowercase alphabet a–z' : 'Uppercase alphabet A–Z',
+      visual: {
+        kind: 'fullSet',
+        title: lower ? 'All 26 lowercase letters' : 'All 26 uppercase letters',
+        groups: [
+          {
+            title: 'Point to each letter and say its name',
+            items: ALPHABET.map(([upper, name, word]) => ({
+              label: lower ? upper.toLowerCase() : upper,
+              note: `“${name}” — ${word}`,
+            })),
+          },
+        ],
+        caption: '👀 Look at the picture: every letter is here. Point to each one, say its name, and say the example word.',
+      },
+      guided: [
+        { prompt: `What letter comes right after ${lower ? 'g' : 'G'}?`, hint: 'Say the alphabet in order and stop after G.', answer: lower ? 'h' : 'H', explanation: 'G, then H — H is next in the alphabet.' },
+        { prompt: `Name the last letter of the alphabet.`, hint: 'It is the 26th letter, in the picture at the end.', answer: lower ? 'z' : 'Z', explanation: 'Z is the last of the 26 letters.' },
+      ],
+      mistakes: [
+        { mistake: 'Skipping letters in the middle.', fix: 'Point to each letter in the picture as you say it — no skipping.' },
+        { mistake: 'Mixing up look-alike letters like b and d.', fix: 'Say the example word: b is for bat, d is for dog.' },
+      ],
+      parentTip: 'Hands-on: magnetic letters or letter cards — lay out all 26, name them in order, then mix them up and name them in mixed order.',
+    });
+  }
 
   if (has('phonics', 'phonemic', 'phonological', 'alphabet', 'letter', 'sound', 'rhyme', 'syllable', 'blend', 'vowel', 'print concept', 'foundational')) {
     return contentLesson({
@@ -2334,25 +2625,267 @@ function elaLesson(c: Ctx): LessonDraft {
   });
 }
 
+/* Objective-concept glossary: when a skill's stated objective names a
+   concept the topic lesson does not already teach, that concept is added
+   as a taught fact (definition, example, non-example) so EVERY lesson
+   teaches EVERYTHING its objective says — complete, not part. */
+const CONCEPT_GLOSSARY: [string, string, string, string][] = [
+  // Math
+  ['doubles', 'adding a number to itself, like 6 + 6', '6 + 6 = 12 helps solve 6 + 7 = 13', '6 + 7 is near-double, not a double'],
+  ['counting on', 'starting at the bigger number and counting up', '8 + 3: start at 8, count 9, 10, 11', 'counting every object from 1'],
+  ['making ten', 'combining numbers to make 10 first, then adding the rest', '8 + 5 = 8 + 2 + 3 = 13', 'adding randomly with no friendly ten'],
+  ['greater than', 'the symbol > means the first number is bigger', '7 > 4', '4 > 7 is false'],
+  ['less than', 'the symbol < means the first number is smaller', '3 < 9', '9 < 3 is false'],
+  ['equal to', 'the symbol = means both sides have the same value', '5 = 5 and 2 + 3 = 5', '5 = 6 is false'],
+  ['rhombus', 'a quadrilateral with four equal sides and opposite angles equal', 'a diamond shape with all sides the same length', 'a rectangle with unequal adjacent sides'],
+  ['trapezoid', 'a quadrilateral with at least one pair of parallel sides', 'a tabletop shape with one pair of parallel sides', 'a triangle has only three sides'],
+  ['square', 'a quadrilateral with four equal sides and four right angles', 'a tile with equal sides and square corners', 'a long rectangle'],
+  ['rectangle', 'a quadrilateral with four right angles and opposite sides equal', 'a door shape', 'a triangle'],
+  ['halves', 'two equal parts of a whole', 'a pizza cut into 2 equal slices — each is one half', 'two unequal pieces'],
+  ['thirds', 'three equal parts of a whole', 'a bar split into 3 equal pieces', 'three unequal pieces'],
+  ['fourths', 'four equal parts of a whole, also called quarters', 'a square split into 4 equal parts', 'four unequal pieces'],
+  ['bills', 'paper money: $1, $5, $10, $20 bills', 'a $5 bill is worth 500 cents', 'coins are metal money'],
+  ['picture graph', 'a graph using pictures or symbols to show data, with a key', 'each apple picture stands for 1 vote', 'a bar graph uses bars, not pictures'],
+  ['bar graph', 'a graph using bars whose heights show amounts', 'bars showing favorite fruits by height', 'a picture graph uses symbols'],
+  ['standard algorithm', 'the usual written step-by-step method for calculating', 'stacking numbers and regrouping column by column', 'a mental shortcut with no written steps'],
+  ['partial products', 'breaking a multiplication into parts and adding the pieces', '23 × 14 = 23×10 + 23×4 = 230 + 92', 'one single multiplication step'],
+  ['area model', 'a rectangle drawing that shows multiplication as area in parts', 'splitting 23 × 14 into a grid of partial products', 'a number line jump'],
+  ['factor pairs', 'two numbers that multiply to make a given number', 'factor pairs of 12: 1×12, 2×6, 3×4', '5 is not a factor of 12'],
+  ['multiples', 'products of a number times whole numbers', 'multiples of 4: 4, 8, 12, 16…', '6 is not a multiple of 4'],
+  ['prime', 'a number greater than 1 with exactly two factors: 1 and itself', '7 is prime', '9 is composite (3 × 3)'],
+  ['composite', 'a number with more than two factors', '12 is composite', '7 is prime'],
+  ['benchmark', 'a familiar reference value used to estimate or compare', 'comparing 3/8 to the benchmark 1/2', 'guessing with no reference'],
+  ['common denominator', 'a shared denominator used to compare or add fractions', '1/2 and 1/3 become 3/6 and 2/6', 'adding denominators straight across'],
+  ['equivalent fractions', 'fractions that name the same amount', '1/2 = 2/4 = 4/8', '1/2 and 1/3 are not equivalent'],
+  ['ratio', 'a comparison of two quantities, written a:b or a/b', '2 cups flour to 3 cups sugar is 2:3', 'a single amount with nothing compared'],
+  ['tape diagram', 'a bar drawing split into equal parts showing a ratio', 'a bar split 2 parts to 3 parts for a 2:3 ratio', 'a circle graph'],
+  ['double number line', 'two parallel number lines showing matching ratio values', 'miles on one line, hours on the other', 'a single number line'],
+  ['unit rate', 'a rate with a denominator of 1', '60 miles in 1 hour; $2 per pound', '120 miles in 2 hours is not yet a unit rate'],
+  ['unit pricing', 'price for one unit, used to compare deals', '$6 for 3 pounds is $2 per pound', 'the total price of a big pack alone'],
+  ['constant speed', 'moving the same distance in each equal time', '50 miles every hour', 'speeding up and slowing down'],
+  ['integers', 'whole numbers and their negatives: …, −2, −1, 0, 1, 2…', '−5 and 3 are integers', '1/2 is not an integer'],
+  ['rational numbers', 'numbers that can be written as a fraction of integers', '3/4, −2, and 0.5 are rational', 'π is irrational'],
+  ['absolute value', 'distance from zero on a number line, always positive', '|−7| = 7', '−7 itself is not its absolute value'],
+  ['order of operations', 'the agreed order: parentheses, exponents, multiply/divide, add/subtract', '2 + 3 × 4 = 14, not 20', 'working strictly left to right'],
+  ['mean', 'the average: total divided by how many values', 'mean of 4, 6, 8 is 6', 'the middle value is the median'],
+  ['median', 'the middle value when data are in order', 'median of 3, 5, 9 is 5', 'the average is the mean'],
+  ['mode', 'the value that appears most often', 'mode of 2, 3, 3, 7 is 3', 'the range is max minus min'],
+  ['range', 'the spread of data: maximum minus minimum', 'range of 3 to 9 is 6', 'the middle value'],
+  ['interquartile range', 'the spread of the middle half of data, Q3 minus Q1', 'IQR shows how spread out the center is', 'the full max-to-min range'],
+  ['dot plot', 'a graph with dots above a number line showing each value', 'dots stacked over each score', 'a histogram groups into bins'],
+  ['histogram', 'a bar graph showing data grouped into intervals', 'bars for score ranges 0–9, 10–19…', 'a dot plot shows each value'],
+  ['box plot', 'a graph showing median, quartiles, and spread in a box with whiskers', 'the box spans Q1 to Q3 with a median line', 'a bar graph of categories'],
+  ['quadrants', 'the four regions of the coordinate plane, numbered I–IV', '(3, 2) is in quadrant I; (−3, 2) in quadrant II', 'the axes themselves'],
+  ['tax', 'extra money added to a price, paid to the government', '8% tax on $50 adds $4', 'a discount subtracts money'],
+  ['tip', 'extra money given for service, often a percent of the bill', 'a 20% tip on $40 is $8', 'tax is required; a tip is chosen'],
+  ['discount', 'an amount subtracted from the price', '25% off $80 saves $20', 'markup adds to cost'],
+  ['markup', 'amount added to cost to set the selling price', 'buy for $10, markup 50%, sell for $15', 'a discount lowers price'],
+  ['simple interest', 'interest earned only on the original amount: I = P × r × t', '$100 at 5% for 2 years earns $10', 'compound interest earns on interest too'],
+  ['percent increase', 'growth compared to the original amount, as a percent', 'from 50 to 60 is a 20% increase', 'the raw difference alone'],
+  ['percent decrease', 'shrinkage compared to the original amount, as a percent', 'from 80 to 60 is a 25% decrease', 'the raw difference alone'],
+  ['circumference', 'the distance around a circle, C = π × diameter', 'a circle with diameter 10 has circumference about 31.4', 'area measures the inside'],
+  ['cross section', 'the flat shape revealed when a solid is sliced', 'slicing a cylinder straight across gives a circle', 'the whole solid itself'],
+  ['surface area', 'the total area of all faces of a solid', 'adding the areas of every face of a box', 'volume measures space inside'],
+  ['volume', 'the amount of space inside a solid, in cubic units', 'a 2×3×4 box has volume 24 cubic units', 'surface area covers the outside'],
+  ['translations', 'slides: moving a figure without turning or flipping', 'sliding a triangle 3 units right', 'a reflection flips it'],
+  ['reflections', 'flips over a line, like a mirror image', 'flipping a shape over the y-axis', 'a translation slides it'],
+  ['rotations', 'turns around a point by an angle', 'rotating 90° around the origin', 'a slide is a translation'],
+  ['dilations', 'resizing a figure by a scale factor, keeping its shape', 'doubling every side length', 'sliding without resizing'],
+  ['substitution', 'replacing a variable with a value or expression to solve', 'substituting y = 2x into the other equation', 'elimination adds equations to cancel a variable'],
+  ['elimination', 'adding or subtracting equations to cancel a variable', 'adding x+y=5 and x−y=1 gives 2x=6', 'substitution replaces a variable'],
+  ['slope', 'steepness of a line: rise over run', 'slope 2 means up 2 for each 1 right', 'the y-intercept is where it crosses the axis'],
+  ['functions', 'relationships where each input has exactly one output', 'y = 2x is a function', 'a circle graph fails the vertical line test'],
+  ['exponents', 'a power showing repeated multiplication', '2³ = 2 × 2 × 2 = 8', '2 × 3 is not 2³'],
+  ['scientific notation', 'writing numbers as a coefficient times a power of 10', '45,000 = 4.5 × 10⁴', 'writing every zero out'],
+  ['probability', 'how likely an event is: favorable outcomes over total outcomes', 'rolling a 6 is 1/6', 'certainty is probability 1'],
+  ['conditional probability', 'probability of an event given another already happened', 'drawing a second ace after the first', 'independent events do not affect each other'],
+  ['tree diagram', 'a branching drawing showing all outcome paths', 'branches for coin flips: HH, HT, TH, TT', 'a single list with no branches'],
+  // Science
+  ['soil', 'the top layer of Earth where plants grow, made of rock bits and decayed matter', 'garden soil with worms', 'solid bedrock'],
+  ['sand', 'tiny grains of rock, larger than silt, smaller than gravel', 'beach sand', 'smooth clay mud'],
+  ['texture', 'how a surface feels: rough, smooth, bumpy, soft', 'sandpaper is rough', 'the color of a rock'],
+  ['temperature', 'how hot or cold something is, measured with a thermometer', '72°F is mild', 'wind speed is not temperature'],
+  ['clouds', 'visible collections of tiny water droplets or ice in the sky', 'puffy cumulus clouds', 'fog is a cloud at ground level'],
+  ['precipitation', 'water falling from clouds: rain, snow, sleet, hail', 'rain and snow are precipitation', 'evaporation rises, not falls'],
+  ['clothing', 'what people wear, chosen for weather and season', 'coats in winter, shorts in summer', 'wearing a swimsuit in snow'],
+  ['liquid', 'matter that flows and takes the shape of its container', 'water and milk are liquids', 'ice is a solid'],
+  ['solid', 'matter that keeps its own shape', 'a rock or ice cube', 'water flows as a liquid'],
+  ['gas', 'matter that spreads out to fill its container', 'air and steam are gases', 'a rock keeps its shape'],
+  ['heat', 'thermal energy moving from warmer to cooler', 'heat from a stove warming a pan', 'cold does not flow; heat moves'],
+  ['light', 'energy we can see, traveling in waves from sources like the Sun', 'sunlight and flashlight beams', 'sound needs matter to travel'],
+  ['sound', 'vibrations traveling through matter that we hear', 'a drum skin vibrating makes sound', 'light travels through empty space; sound cannot'],
+  ['vibration', 'fast back-and-forth movement that can make sound', 'a guitar string vibrating', 'a still, silent string'],
+  ['wind', 'moving air, caused by uneven heating of Earth', 'wind pushing sailboats and eroding rock', 'still air on a calm day'],
+  ['weathering', 'breaking down rock into smaller pieces', 'ice cracking rock apart', 'carrying pieces away is erosion'],
+  ['erosion', 'moving weathered material by water, wind, ice, or gravity', 'a river carrying soil downstream', 'breaking rock in place is weathering'],
+  ['solubility', 'how well a substance dissolves in a liquid', 'sugar dissolves in water', 'sand does not dissolve'],
+  ['conductivity', 'how well a material lets heat or electricity flow', 'copper conducts electricity well', 'rubber is an insulator'],
+  ['magnetism', 'the force of attraction or repulsion from magnets', 'a magnet pulling iron nails', 'gravity pulls everything down'],
+  ['physical change', 'a change in form or state, not a new substance', 'melting ice, tearing paper', 'burning wood makes new substances'],
+  ['chemical change', 'a change that makes new substances, with evidence like gas or color change', 'rusting iron, baking a cake', 'melting is physical'],
+  ['decomposers', 'organisms that break down dead matter and recycle nutrients', 'fungi and bacteria decomposing a log', 'plants making food are producers'],
+  ['cellular respiration', 'cells releasing energy from food using oxygen', 'muscle cells respiring during exercise', 'photosynthesis stores energy instead'],
+  ['photosynthesis', 'plants using sunlight, water, and carbon dioxide to make food and oxygen', 'a leaf making sugar in sunlight', 'animals digesting food'],
+  ['diffusion', 'particles spreading from high concentration to low', 'food coloring spreading in water', 'active transport needs energy'],
+  ['osmosis', 'water moving across a membrane toward higher solute concentration', 'a raisin swelling in water', 'diffusion of gases in air'],
+  ['active transport', 'moving substances across a membrane using energy, against the gradient', 'cells pumping ions uphill', 'passive diffusion needs no energy'],
+  ['natural selection', 'organisms with helpful traits survive and reproduce more, changing populations over time', 'dark moths surviving on sooty trees', 'an individual changing its genes on purpose'],
+  ['fossil', 'preserved remains or traces of ancient life', 'a dinosaur bone fossil', 'a living animal'],
+  ['competition', 'organisms struggling for the same limited resources', 'plants competing for sunlight', 'cooperation is working together'],
+  ['plate tectonics', 'Earth’s outer layer is plates that move, causing earthquakes, volcanoes, and mountains', 'plates colliding to raise mountains', 'a still, unbroken crust'],
+  ['minerals', 'naturally occurring solid substances with a definite composition', 'quartz and feldspar in granite', 'a rock is made of minerals'],
+  ['air masses', 'large bodies of air with similar temperature and humidity', 'a cold dry air mass from Canada', 'a single gust of wind'],
+  ['ocean currents', 'steady flows of ocean water that move heat around Earth', 'the warm Gulf Stream', 'waves from a passing boat'],
+  ['lab safety', 'rules and equipment that keep scientists safe: goggles, careful handling, cleanup', 'wearing goggles during an experiment', 'tasting chemicals is never safe'],
+  ['engineering design', 'define a problem, design, test, and refine a solution', 'building and improving a bridge model', 'guessing once and never testing'],
+  // Social studies
+  ['climate', 'the usual weather pattern of a place over many years', 'a desert climate is hot and dry', 'today’s rain is weather, not climate'],
+  ['resources', 'things people use from nature or make to meet needs', 'water, timber, and workers are resources', 'wants with no use'],
+  ['economies', 'systems of producing, buying, and selling goods and services', 'a market economy based on supply and demand', 'a single store’s price tag'],
+  ['cities', 'large, densely populated places with many services and jobs', 'New York City in the Northeast', 'a rural farm town'],
+  ['geography', 'the study of Earth’s places, land, water, and how people live there', 'maps, landforms, and regions', 'memorizing dates alone is history'],
+  ['cultures', 'shared ways of life: language, food, beliefs, celebrations, customs', 'festivals and foods of a community', 'one person’s favorite song'],
+  ['government', 'the system that makes and enforces laws and provides services', 'local, state, and national governments', 'a private business'],
+  ['governments', 'systems that make and enforce laws and provide services', 'tribal, colonial, and national governments', 'a family deciding dinner'],
+  ['religion', 'beliefs and worship practices about sacred things', 'churches, mosques, and synagogues in a community', 'a hobby club'],
+  ['beliefs', 'ideas people hold to be true', 'beliefs about fairness and freedom', 'proven measurements'],
+  ['supply', 'how much of a good or service producers offer', 'more lemonade stands increase supply', 'demand is how much buyers want'],
+  ['demand', 'how much of a good or service buyers want at a price', 'hot days raise demand for lemonade', 'supply is what producers offer'],
+  ['trade', 'exchanging goods and services between people or places', 'trading grain for tools', 'keeping everything and exchanging nothing'],
+  ['saving', 'setting money aside for future needs or goals', 'saving allowance for a bike', 'spending everything at once'],
+  ['spending', 'using money to buy goods and services', 'spending on groceries and rent', 'saving sets money aside'],
+  ['budgeting', 'planning how to spend and save income', 'a family budget for bills, food, and savings', 'spending with no plan'],
+  ['globes', 'spherical models of Earth showing continents and oceans accurately', 'a classroom globe', 'a flat map distorts sizes'],
+  ['latitude', 'distance north or south of the equator, in degrees', 'the equator is 0° latitude', 'longitude measures east-west'],
+  ['longitude', 'distance east or west of the prime meridian, in degrees', 'the prime meridian is 0° longitude', 'latitude measures north-south'],
+  ['landmarks', 'well-known places that represent a community or nation', 'the Statue of Liberty is a landmark', 'an ordinary street corner'],
+  ['holidays', 'special days celebrating events, people, or traditions', 'Independence Day on July 4', 'an ordinary Tuesday'],
+  ['symbols', 'objects or images that stand for ideas', 'the flag symbolizes the nation', 'a random doodle with no meaning'],
+  ['federalism', 'power shared between national and state governments', 'states run schools; the nation runs defense', 'one level holding all power'],
+  ['separation of powers', 'dividing government into legislative, executive, and judicial branches', 'Congress makes laws, the President enforces, courts interpret', 'one person doing all three jobs'],
+  ['legislative', 'the branch that makes laws — Congress', 'the Senate and House pass bills', 'courts are the judicial branch'],
+  ['executive', 'the branch that enforces laws — the President', 'the President signs or vetoes bills', 'Congress is legislative'],
+  ['judicial', 'the branch that interprets laws — the courts', 'the Supreme Court reviews cases', 'the President is executive'],
+  ['urbanization', 'growth of cities as people move from rural areas', 'farmland becoming suburbs and city', 'people leaving cities for farms'],
+  ['colonies', 'settlements ruled by a distant country', 'the thirteen British colonies in America', 'independent nations'],
+  ['revolution', 'a major overthrow or change of government or society', 'the American Revolution for independence', 'a routine election'],
+  ['constitution', 'the supreme written plan and law of a government', 'the U.S. Constitution with its amendments', 'a single ordinary law'],
+  ['amendments', 'official changes or additions to a constitution', 'the Bill of Rights is the first ten amendments', 'a speech about rights'],
+  // ELA
+  ['dialogue', 'the words characters speak, shown with quotation marks', '“Watch out!” she shouted.', 'narration describing action'],
+  ['pacing', 'how fast or slow a story moves', 'short sentences speed up an exciting scene', 'the story’s setting'],
+  ['description', 'words that paint a picture with sensory details', '“the salty, crashing waves”', 'a bare list of events'],
+  ['supporting details', 'facts, reasons, or events that prove or explain the main idea', 'examples that back up a topic sentence', 'repeating the topic sentence'],
+  ['closing sentence', 'the final sentence that wraps up a paragraph', '“That is why dogs make great pets.”', 'the topic sentence opens the paragraph'],
+  ['topic sentence', 'the sentence stating a paragraph’s main idea', '“Dogs make great pets for many reasons.”', 'a supporting detail'],
+  ['statements', 'sentences that tell something and end with a period', 'The dog is brown.', 'a question ends with ?'],
+  ['commands', 'sentences that give an order, ending with a period or exclamation', 'Close the door.', 'a statement tells information'],
+  ['exclamations', 'sentences showing strong feeling, ending with !', 'What a great day!', 'a calm statement'],
+  ['questions', 'sentences that ask something and end with ?', 'Where is the book?', 'a command gives an order'],
+  ['plurals', 'forms of nouns meaning more than one', 'cats, boxes, children', 'cat is singular'],
+  ['subject-verb agreement', 'the verb matches the subject in number', 'She runs; they run.', '“They runs” disagrees'],
+  ['glossaries', 'mini-dictionaries at the back of a book defining key words', 'looking up “habitat” in the glossary', 'the index lists page numbers'],
+  ['indexes', 'alphabetical lists of topics with page numbers', 'finding “volcanoes, page 42” in the index', 'the glossary defines words'],
+  ['headings', 'titles that preview what a section is about', '“How Bees Help” above a section', 'a caption explains a picture'],
+  ['captions', 'short texts explaining a picture or diagram', '“A bee carrying pollen” under a photo', 'a heading titles a section'],
+  ['similes', 'comparisons using like or as', 'as brave as a lion', 'a metaphor says it directly'],
+  ['metaphors', 'comparisons saying one thing is another', 'time is a thief', 'a simile uses like or as'],
+  ['idioms', 'phrases whose meaning is not literal', '“raining cats and dogs” means pouring rain', 'literal instructions'],
+  ['figurative language', 'language that means more than its literal words: similes, metaphors, idioms', '“the wind whispered”', 'plain literal facts'],
+  ['connotation', 'the feeling a word suggests beyond its definition', '“home” feels warm; “house” is neutral', 'the dictionary definition is denotation'],
+  ['theme', 'the lesson or message about life in a text', '“kindness matters” in a story', 'the topic alone, like “dogs”'],
+  ['cause and effect', 'why something happens and what results', 'rain fell, so the river rose', 'events in time order is sequence'],
+  ['comparison', 'telling how things are alike and different', 'both frogs and toads hop; toads are bumpier', 'cause and effect explains why'],
+  ['sequence', 'the order events or steps happen', 'first, next, then, finally', 'comparing two things'],
+  ['evidence', 'facts, quotes, or details that support a claim', 'quoting the text to prove an inference', 'an opinion with no support'],
+  ['claim', 'a statement of position that must be supported', '“School should start later.”', 'evidence supports the claim'],
+  ['counterclaim', 'the opposing position in an argument', '“Others argue early starts build discipline.”', 'your own claim'],
+  ['paraphrase', 'restating ideas in your own words', 'saying a source’s point your way, with credit', 'copying word for word'],
+  ['plagiarism', 'using someone else’s words or ideas without credit', 'copying a paragraph as your own', 'quoting with citation'],
+  ['credible sources', 'trustworthy sources with expertise and evidence', 'an encyclopedia or expert organization', 'an anonymous rumor post'],
+  ['precise language', 'exact, specific word choices', '“sprinted” instead of “went fast”', 'vague words like “stuff”'],
+  ['formal style', 'polished language without slang, suited to serious writing', '“Therefore, the evidence shows…”', 'texting abbreviations'],
+  ['verb tense', 'the time a verb shows: past, present, future', 'walked, walk, will walk', 'the noun doing the action'],
+  ['editing', 'fixing grammar, punctuation, capitalization, and spelling', 'correcting commas and capital letters', 'revising ideas and organization'],
+  ['revising', 'improving writing’s ideas, organization, and clarity', 'moving a paragraph and adding details', 'fixing only spelling is editing'],
+  ['northeast region', 'U.S. region of New England and Mid-Atlantic: rocky coasts, Appalachian Mountains, four seasons, dense cities like New York and Boston, fishing, finance, and early colonial history', 'Maine to Pennsylvania, Atlantic coast', 'the desert Southwest'],
+  ['southeast region', 'U.S. region with warm humid climate, Atlantic and Gulf coasts, Appalachian foothills, farming, tourism, and cities like Atlanta and Miami', 'Florida to Virginia, Gulf Coast', 'the cold Northeast'],
+  ['midwest region', 'U.S. region of flat plains and Great Lakes, rich farmland called the Corn Belt, cold winters, cities like Chicago', 'Ohio to the Dakotas, Great Lakes', 'the mountainous West'],
+  ['southwest region', 'U.S. region of deserts, mesas, and canyons, hot dry climate, Native American and Spanish heritage, cities like Phoenix', 'Arizona, New Mexico, Texas, Oklahoma', 'the humid Southeast'],
+  ['west region', 'U.S. region of Rocky Mountains, Pacific coast, deserts and rainforests, cities like Los Angeles and Seattle', 'California to Montana, Pacific coast', 'the flat Midwest'],
+  ['colonial america', 'life in the thirteen British colonies: farming, trade, town meetings, apprentice work, and regional economies before independence', 'New England fishing, Southern plantations, Middle Colony farms', 'the modern United States after independence'],
+  ['revolutionary war', 'the war (1775–1783) in which American colonies won independence from Britain, guided by ideas in the Declaration of Independence', 'Washington, Lexington, Yorktown, Declaration of 1776', 'the Civil War between North and South'],
+  ['civil war', 'the U.S. war (1861–1865) between Union North and Confederate South over slavery and union, ending slavery', 'Lincoln, Gettysburg, Emancipation Proclamation', 'the Revolutionary War against Britain'],
+  ['native american nations', 'Indigenous peoples with their own governments, economies, cultures, and trade networks long before European colonization', 'Cherokee, Navajo, Iroquois Confederacy', 'European colonies'],
+  ['ancient civilizations', 'early complex societies with cities, writing, government, and trade, such as Egypt, Mesopotamia, India, China, Greece, and Rome', 'pyramids, cuneiform, aqueducts', 'modern industrial nations'],
+  ['world war', 'global conflicts (1914–1918 and 1939–1945) reshaping nations, technology, and alliances', 'Allies, Axis, home front rationing', 'a local border dispute'],
+  ['great depression', 'the severe economic downturn of the 1930s with mass unemployment, answered by New Deal programs', 'bank failures, breadlines, New Deal jobs', 'a brief market dip'],
+  ['cold war', 'the rivalry after World War II between the U.S. and Soviet Union without direct war between them', 'space race, Berlin Wall, Cuban Missile Crisis', 'a shooting war between the superpowers'],
+  ['natural resources', 'materials from nature people use: water, timber, minerals, soil', 'forests and rivers are natural resources', 'workers are human resources'],
+  ['human resources', 'people’s labor, skills, and knowledge used to produce goods and services', 'teachers, farmers, and builders', 'timber is a natural resource'],
+  ['capital resources', 'tools, machines, and buildings used to produce goods and services', 'tractors, factories, and computers', 'raw timber is natural'],
+  ['goods', 'physical products people buy and use', 'food, clothing, and toys are goods', 'a haircut is a service'],
+  ['services', 'work done for others that people pay for', 'teaching, repairs, and health care are services', 'a loaf of bread is a good'],
+  ['states', 'the 50 political divisions of the United States, each with its own government and capital', 'Arkansas, capital Little Rock', 'countries are independent nations'],
+  ['capitals', 'cities where a state or national government is located', 'Little Rock is Arkansas’s capital', 'the largest city is not always the capital'],
+  ['opinion essay', 'writing that states a clear position, supports it with organized reasons and facts, and concludes', 'claim, reasons with evidence, conclusion', 'a story with characters is narrative'],
+  ['informative writing', 'writing that teaches about a topic with grouped facts, definitions, and examples', 'an article explaining how volcanoes form', 'arguing one side is opinion'],
+  ['narrative writing', 'story writing with characters, setting, events in order, dialogue, and an ending', 'a short story with a beginning, middle, and end', 'an essay proving a claim'],
+  ['research', 'gathering information from credible sources, taking notes, and citing them', 'using books and trusted websites, then citing sources', 'copying one website word for word'],
+  ['prefixes', 'word parts added to the beginning that change meaning', 'un- means not, re- means again, pre- means before', 'suffixes go at the end'],
+  ['suffixes', 'word parts added to the end that change meaning or job', '-ful means full of, -less means without, -ly makes adverbs', 'prefixes go at the beginning'],
+  ['root words', 'the base part of a word carrying its main meaning', '“port” means carry in transport and portable', 'prefixes and suffixes attach to roots'],
+  ['plot', 'the sequence of events in a story: beginning, rising action, climax, resolution', 'a character faces a problem and resolves it', 'the setting is where it happens'],
+  ['characters', 'the people or animals in a story, with traits and motives', 'a brave, curious main character', 'the setting is place and time'],
+  ['setting', 'where and when a story takes place', 'a farm at sunrise long ago', 'the plot is what happens'],
+  ['pendulums', 'swinging weights whose motion trades potential and kinetic energy', 'a playground swing is a pendulum', 'a ball rolling straight'],
+  ['collisions', 'events where objects hit and transfer energy and momentum', 'billiard balls colliding', 'objects passing without touching'],
+  ['variation', 'differences among individuals in a population, the raw material for natural selection', 'beaks of different sizes in finches', 'every individual identical'],
+  ['heredity', 'passing traits from parents to offspring through genes', 'eye color inherited from parents', 'a learned skill is not inherited'],
+  ['genes', 'DNA segments that code for traits', 'a gene for eye color', 'a whole chromosome holds many genes'],
+  ['ecosystem stability', 'an ecosystem’s ability to stay balanced despite changes', 'predators and prey keeping populations in check', 'a collapsed food web'],
+  ['nutrient cycles', 'movement of matter like carbon, nitrogen, and water through living and nonliving parts of ecosystems', 'decomposers returning nutrients to soil', 'energy flows one way and exits as heat'],
+  ['human impacts', 'effects of human activity on ecosystems, helpful or harmful', 'pollution harms; restoration helps', 'natural cycles with no human role'],
+  ['controlled investigations', 'fair tests changing one variable while controlling others and recording data', 'changing only sunlight for plants', 'changing everything at once'],
+  ['anatomical evidence', 'body-structure similarities showing shared ancestry', 'similar bone patterns in bat wings and human arms', 'fossils are preserved remains'],
+  ['orbit', 'the curved path one object takes around another, like Earth around the Sun in one year', 'Earth’s orbit causes seasons with its tilted axis', 'rotation is spinning in place'],
+  ['rotation', 'spinning on an axis; Earth rotates once in about 24 hours, causing day and night', 'sunrise as Earth turns toward the Sun', 'orbiting the Sun takes a year'],
+  ['shadows', 'dark shapes made when objects block light; length changes with Sun position', 'long morning shadows, short noon shadows', 'reflections in mirrors'],
+];
+
 /* ===========================================================================
    Lesson assembly
 =========================================================================== */
 
 function mathLesson(c: Ctx): LessonDraft {
   const t = c.text;
-  const has = (...w: string[]) => w.some((x) => t.includes(x));
+  const has = (...w: string[]) => hasWords(t, ...w);
+  const nameHas = (...w: string[]) => hasWords(c.skill.name.toLowerCase(), ...w);
+  if (nameHas('numeral', 'count')) return mathCounting(c);
+  if (nameHas('addition', 'subtraction', 'add and subtract', 'join groups')) return mathAddSub(c);
+  if (nameHas('multiplication', 'multiply')) return mathMultiply(c);
+  if (nameHas('division', 'divide')) return mathDivide(c);
+  if (nameHas('fraction')) return mathFraction(c);
+  if (nameHas('decimal')) return mathDecimal(c);
+  if (nameHas('place value', 'rounding')) return mathPlaceValue(c);
+  if (nameHas('time', 'clock', 'money', 'measure', 'length', 'mass', 'volume')) return mathTimeMoney(c);
+  if (nameHas('shape', 'geometry', 'angle', 'area', 'perimeter', 'quadrilateral', 'triangle', 'circle', 'polygon', 'coordinate', 'congruence', 'transformation')) return mathGeometry(c);
+  if (nameHas('percent', 'ratio', 'probability', 'statistics', 'data', 'graph', 'mean', 'median')) return mathAlgebraData(c);
+  if (nameHas('equation', 'expression', 'algebra', 'function', 'exponent', 'inequality', 'quadratic', 'logarithm')) return mathAlgebraData(c);
+  if (nameHas('word problem')) return mathWordProblem(c);
   if (has('word problem')) return mathWordProblem(c);
   if (has('division', 'divide', 'equal sharing', 'quotient')) return mathDivide(c);
   if (has('multiplication', 'multiply', 'equal groups', 'array', 'product')) return mathMultiply(c);
   if (has('fraction')) return mathFraction(c);
   if (has('decimal')) return mathDecimal(c);
   if (has('percent', 'ratio', 'proportion', 'mean', 'median', 'probability', 'statistics', 'data', 'graph')) return mathAlgebraData(c);
-  if (has('place value', 'round', 'expanded form', 'compare numbers', 'base ten', 'number sense')) return mathPlaceValue(c);
-  if (has('time', 'clock', 'elapsed', 'money', 'coin', 'cents', 'dollar')) return mathTimeMoney(c);
-  if (has('area', 'perimeter', 'geometry', 'shape', 'angle', 'quadrilateral', 'triangle', 'circle', 'polygon', 'volume', 'coordinate', 'measurement')) return mathGeometry(c);
-  if (has('equation', 'expression', 'algebra', 'variable', 'function', 'linear', 'exponent', 'polynomial')) return mathAlgebraData(c);
-  if (has('count')) return mathCounting(c);
-  if (has('addition', 'subtraction', 'add and subtract', 'operations', 'pattern')) return mathAddSub(c);
+  if (has('numeral', 'count forward', 'count objects', 'count a set', 'number recognition')) return mathCounting(c);
+  if (has('place value', 'round', 'expanded form', 'compare numbers', 'base ten', 'tens and ones', 'two-digit', 'three-digit', 'multi-digit', 'whole numbers')) return mathPlaceValue(c);
+  if (has('time', 'clock', 'elapsed', 'money', 'coin', 'cents', 'dollar', 'measure', 'length', 'mass', 'liquid volume', 'unit')) return mathTimeMoney(c);
+  if (has('area', 'perimeter', 'geometry', 'shape', 'angle', 'quadrilateral', 'triangle', 'circle', 'polygon', 'volume', 'coordinate', 'measurement', 'congruence', 'transformation', 'similarity', 'pythagorean', 'trigonometry')) return mathGeometry(c);
+  if (has('equation', 'expression', 'algebra', 'variable', 'function', 'linear', 'exponent', 'polynomial', 'inequality', 'system of', 'quadratic', 'logarithm', 'sequence', 'series')) return mathAlgebraData(c);
+  if (has('addition', 'subtraction', 'add and subtract', 'add within', 'subtract within', 'join groups', 'pattern', 'factor', 'multiple', 'prime', 'composite')) return mathAddSub(c);
+  if (has('count', 'compare quantities', 'number sense')) return mathCounting(c);
   if (c.grade <= 1) return mathCounting(c);
   if (c.grade <= 3) return mathMultiply(c);
   if (c.grade <= 6) return mathFraction(c);
@@ -2453,13 +2986,59 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
   if (isSpelling) {
     intro.push(`This week's word list: ${words.join(', ')}. Study the pattern in each word — say it, spell it out loud, then write it.`);
   }
+  if (facts.length > 4) {
+    // Complete-set lesson: name EVERY item, in small groups, before practice.
+    intro.push(
+      `This lesson teaches the complete set — all ${facts.length} items, not just part of it. Learn them in small groups, saying each one out loud.`,
+    );
+    for (let i = 0; i < facts.length; i += 5) {
+      const chunk = facts.slice(i, i + 5);
+      intro.push(
+        `Group ${Math.floor(i / 5) + 1}: ${chunk.map((f) => `${f.term} (${f.definition})`).join('; ')}.`,
+      );
+    }
+    intro.push('Now look at the picture below — every item in the set is there. Point to each one and say it.');
+  }
+  if (course.code === 'SPA-3-02') {
+    intro.push(
+      'Part 1 — the 8 colors: rojo (red), azul (blue), verde (green), amarillo (yellow), naranja (orange), morado (purple), rosa (pink), negro (black). Point to each color in the picture and say it.',
+      'Part 2 — count 1 to 10: uno, dos, tres, cuatro, cinco, seis, siete, ocho, nueve, diez. Count on your fingers as you say them.',
+      'Part 3 — count 11 to 20: once, doce, trece, catorce, quince, dieciséis, diecisiete, dieciocho, diecinueve, veinte. Now count all the way from uno to veinte without stopping.',
+    );
+  }
   if (course.subject === 'Physical Education') {
     intro.push('Safety first: do the movement parts with a parent nearby, warm up gently, and stop if anything hurts.');
   }
   if (course.subject === 'Typing & Keyboarding') {
     intro.push('Sit tall, fingers on home row (ASDF JKL;), eyes on the screen. Accuracy first — speed follows.');
   }
-  const workedExamples: WorkedExample[] = isSpelling
+  const lastFact = facts[facts.length - 1];
+  const workedExamples: WorkedExample[] =
+    course.code === 'SPA-3-02'
+      ? [
+          {
+            title: 'Watch me name a color',
+            problem: 'What color is the leaf, in Spanish?',
+            steps: [
+              'The leaf is green.',
+              'Green in Spanish is verde — say VEHR-deh.',
+              'Say the whole thing: la hoja verde — the green leaf.',
+            ],
+            answer: 'verde (green)',
+          },
+          {
+            title: 'Watch me count all the way to 20',
+            problem: 'Count from 1 to 20 in Spanish.',
+            steps: [
+              'Start: uno (1), dos (2), tres (3), cuatro (4), cinco (5), seis (6), siete (7), ocho (8), nueve (9), diez (10).',
+              'Keep going: once (11), doce (12), trece (13), catorce (14), quince (15).',
+              'Finish: dieciséis (16), diecisiete (17), dieciocho (18), diecinueve (19), veinte (20).',
+              'Every number, in order, none skipped — that is counting to 20.',
+            ],
+            answer: 'uno to veinte — 1 to 20',
+          },
+        ]
+      : isSpelling
     ? [
         {
           title: 'Watch me spell a list word',
@@ -2493,14 +3072,24 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
           answer: facts[0].definition,
         },
         {
-          title: 'Watch me apply it',
-          problem: `How would you use "${facts[1].term}" in real life?`,
-          steps: [
-            `${facts[1].term}: ${facts[1].definition}.`,
-            `Example: ${facts[1].example}.`,
-            `Watch out: ${facts[1].nonExample} is not ${facts[1].term}.`,
-          ],
-          answer: facts[1].example,
+          title: facts.length > 4 ? 'Watch me finish the set' : 'Watch me apply it',
+          problem:
+            facts.length > 4
+              ? `What is the last item in our complete set, "${lastFact.term}"?`
+              : `How would you use "${facts[1].term}" in real life?`,
+          steps:
+            facts.length > 4
+              ? [
+                  `${lastFact.term}: ${lastFact.definition}.`,
+                  `Example: ${lastFact.example}.`,
+                  `That completes all ${facts.length} items — first to last, none skipped.`,
+                ]
+              : [
+                  `${facts[1].term}: ${facts[1].definition}.`,
+                  `Example: ${facts[1].example}.`,
+                  `Watch out: ${facts[1].nonExample} is not ${facts[1].term}.`,
+                ],
+          answer: facts.length > 4 ? lastFact.definition : facts[1].example,
         },
       ];
   return contentLesson({
@@ -2510,10 +3099,47 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
     facts,
     workedExamples,
     visualTitle: course.name,
-    visual: isSpelling
-      ? { kind: 'wordTiles', words, caption: '👀 Look at the picture: build every word tile by tile. Study the pattern in each word — practice will ask you to hear and spell these words.' }
-      : course.subject === 'Spanish'
-        ? { kind: 'sceneLabels', caption: '👀 Mira la foto — look at the picture! Say each Spanish label out loud and point to its picture.' }
+    visual:
+      course.code === 'SPA-3-02'
+        ? {
+            kind: 'fullSet',
+            title: '🎨 Los colores y los números — colors and numbers',
+            groups: [
+              {
+                title: 'Part 1 — 8 colors: point and say each one',
+                items: facts.slice(0, 8).map((f, i) => ({
+                  label: f.term,
+                  note: f.definition,
+                  swatch: ['#dc2626', '#2563eb', '#16a34a', '#eab308', '#f97316', '#9333ea', '#ec4899', '#111827'][i],
+                  icon: ['🍎', '☁️', '🌿', '☀️', '🍊', '🍇', '🌸', '🐈‍⬛'][i],
+                })),
+              },
+              {
+                title: 'Part 2 — count 1 to 10',
+                items: facts.slice(8, 18).map((f, i) => ({ label: `${i + 1} — ${f.term}`, note: f.definition })),
+              },
+              {
+                title: 'Part 3 — count 11 to 20',
+                items: facts.slice(18, 28).map((f, i) => ({ label: `${i + 11} — ${f.term}`, note: f.definition })),
+              },
+            ],
+            caption:
+              '👀 Mira la foto — look at the picture! All 8 colors and every number from 1 (uno) to 20 (veinte) are here. Point to each color and say it, then count uno to veinte.',
+          }
+        : facts.length > 4 || course.subject === 'Spanish'
+          ? {
+              kind: 'fullSet',
+              title: course.name,
+              groups: [
+                {
+                  title: `Every item in this lesson (${facts.length}) — point and say each one`,
+                  items: facts.map((f) => ({ label: f.term, note: f.definition })),
+                },
+              ],
+              caption: `👀 Look at the picture: the complete set is here — all ${facts.length} items. Point to each one and say it out loud before practice.`,
+            }
+          : isSpelling
+            ? { kind: 'wordTiles', words, caption: '👀 Look at the picture: build every word tile by tile. Study the pattern in each word — practice will ask you to hear and spell these words.' }
         : course.subject === 'Music'
           ? { kind: 'musicStaff', caption: '👀 Look at the picture: notes climb the staff C-D-E-F-G. Higher on the staff means a higher sound.' }
           : course.subject === 'Physical Education'
@@ -2521,14 +3147,40 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
             : course.subject === 'Typing & Keyboarding'
               ? { kind: 'keyboard', caption: '👀 Look at the picture: gold keys are home row. Left hand A-S-D-F, right hand J-K-L-;. Feel the bumps on F and J without looking.' }
               : undefined,
-    guided: isSpelling
+    guided:
+      course.code === 'SPA-3-02'
+        ? [
+            {
+              prompt: 'Say the 8 colors in Spanish, pointing at the picture: rojo, azul, verde… can you finish all 8?',
+              hint: 'After verde: amarillo, naranja, morado, rosa, negro.',
+              answer: 'rojo, azul, verde, amarillo, naranja, morado, rosa, negro',
+              explanation: 'All 8 colors: rojo (red), azul (blue), verde (green), amarillo (yellow), naranja (orange), morado (purple), rosa (pink), negro (black).',
+            },
+            {
+              prompt: 'Count in Spanish from quince (15) to veinte (20). What comes after quince?',
+              hint: 'quince, dieciséis, diecisiete…',
+              answer: 'dieciséis (16), then diecisiete, dieciocho, diecinueve, veinte',
+              explanation: '15 quince, 16 dieciséis, 17 diecisiete, 18 dieciocho, 19 diecinueve, 20 veinte.',
+            },
+          ]
+        : isSpelling
       ? [
           { prompt: `Spell the word: ${words[2] ?? words[0]} (say each letter, then check)`, hint: `Pattern reminder: ${facts[0].term} — ${facts[0].definition}.`, answer: words[2] ?? words[0], explanation: `The spelling is ${words[2] ?? words[0]}.` },
           { prompt: `What pattern are we practicing this week?`, hint: 'Look at the key facts.', answer: facts[0].term, explanation: `${facts[0].term}: ${facts[0].definition}.` },
         ]
       : [
-          { prompt: `In your own words, what is "${facts[2].term}"?`, hint: `Think of the example: ${facts[2].example}.`, answer: facts[2].definition, explanation: `${facts[2].term}: ${facts[2].definition}.` },
-          { prompt: `Give an example of "${facts[3].term}".`, hint: `Not this: ${facts[3].nonExample}.`, answer: facts[3].example, explanation: `Example: ${facts[3].example}.` },
+          {
+            prompt: `In your own words, what is "${facts[Math.floor(facts.length / 2)].term}"?`,
+            hint: `Think of the example: ${facts[Math.floor(facts.length / 2)].example}.`,
+            answer: facts[Math.floor(facts.length / 2)].definition,
+            explanation: `${facts[Math.floor(facts.length / 2)].term}: ${facts[Math.floor(facts.length / 2)].definition}.`,
+          },
+          {
+            prompt: `Give an example of "${lastFact.term}".`,
+            hint: `Not this: ${lastFact.nonExample}.`,
+            answer: lastFact.example,
+            explanation: `Example: ${lastFact.example}.`,
+          },
         ],
     mistakes: [
       { mistake: 'Jumping to practice before learning the key facts.', fix: 'Read the facts and examples first — practice only asks about those.' },
@@ -2541,7 +3193,9 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
         ? 'Hands-on & supervised: do the movement activity together, warm up first, water nearby, stop if anything hurts.'
         : course.subject === 'Spelling'
           ? `Hands-on: call out this week's words (${words?.join(', ')}) for a mini spelling bee; celebrate pattern-spotting, not just correct letters.`
-          : 'Hands-on: connect today’s key facts to something real at home — point out an example together before practice.',
+          : course.code === 'SPA-3-02'
+            ? 'Hands-on: hunt for the 8 colors around the house and name each in Spanish (rojo, azul, verde, amarillo, naranja, morado, rosa, negro), then count 20 real objects uno to veinte together.'
+            : 'Hands-on: connect today’s key facts to something real at home — point out an example together before practice.',
   });
 }
 
@@ -2599,7 +3253,7 @@ export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
     skill,
     name: studentFirstName || 'Student',
     grade: gradeNumber(skill.grade_band),
-    text: `${skill.name} ${skill.domain ?? ''} ${skill.teaching_objective ?? ''} ${skill.mastery_requirement ?? ''}`.toLowerCase(),
+    text: `${skill.name} ${skill.teaching_objective ?? ''} ${skill.mastery_requirement ?? ''}`.toLowerCase(),
     rng,
     ri: (min, max) => Math.floor(rng() * (max - min + 1)) + min,
     pick: (items) => items[Math.floor(rng() * items.length)],
@@ -2624,6 +3278,87 @@ export function generateLesson(skill: Skill, studentFirstName: string): Lesson {
       break;
     default:
       draft = fallbackLesson(c);
+  }
+
+  // Complete-objective coverage: split the stated objective into its parts
+  // and teach/check every part explicitly — a lesson must teach EVERYTHING
+  // it says, not part of it.
+  const objective = (skill.teaching_objective ?? '').trim();
+  if (objective && !course) {
+    const parts = objective
+      .replace(/\.$/, '')
+      .split(/;\s*|\s+and then\s+|\s+then\s+/i)
+      .map((x) => x.trim())
+      .filter((x) => x.length > 3);
+    const checklist = [
+      `Today's complete goal — everything in this lesson: ${objective}`,
+      ...(parts.length > 1
+        ? parts.map(
+            (part, i) =>
+              `Part ${i + 1} of ${parts.length}: ${part}. We learn this part in the steps, examples, and guided practice below — check it off before practice.`,
+          )
+        : []),
+      ...(skill.mastery_requirement
+        ? [`You will show you learned it by: ${skill.mastery_requirement}`]
+        : []),
+    ];
+    draft = { ...draft, teachSteps: [...checklist, ...draft.teachSteps] };
+  }
+
+  // Teach every concept the objective names: append glossary facts for any
+  // named concept the topic lesson does not already teach.
+  if (objective) {
+    const draftText = [
+      draft.hook,
+      ...draft.teachSteps.filter(
+        (x) => !/^(Today's complete goal|Part \d+ of \d+:|You will show you learned)/.test(x),
+      ),
+      ...draft.vocabulary.map((v) => `${v.word} ${v.definition}`),
+      ...(draft.facts ?? []).map((f) => `${f.term} ${f.definition} ${f.example}`),
+      ...draft.workedExamples.flatMap((e) => [e.problem, ...e.steps, e.answer]),
+    ].join(' ').toLowerCase();
+    const objectiveText = `${skill.name} ${objective}`.toLowerCase();
+    const missing = CONCEPT_GLOSSARY.filter(([term]) => {
+      const variants = [term, term.replace(/s$/, ''), `${term}s`, `${term}es`];
+      return (
+        variants.some((v) => hasWords(objectiveText, v)) &&
+        !variants.some((v) => hasWords(draftText, v))
+      );
+    }).slice(0, 8);
+    if (missing.length) {
+      const baseFacts: LessonFact[] =
+        draft.facts && draft.facts.length > 0
+          ? draft.facts
+          : draft.vocabulary.map((v) => ({
+              term: v.word,
+              definition: v.definition,
+              example: draft.workedExamples[0]?.problem ?? '',
+              nonExample: '',
+            }));
+      draft = {
+        ...draft,
+        facts: [
+          ...baseFacts,
+          ...missing.map(([term, definition, example, nonExample]) => ({
+            term,
+            definition,
+            example,
+            nonExample,
+          })),
+        ],
+        vocabulary: [
+          ...draft.vocabulary,
+          ...missing.map(([term, definition]) => ({ word: term, definition })),
+        ],
+        teachSteps: [
+          ...draft.teachSteps,
+          ...missing.map(
+            ([term, definition, example, nonExample]) =>
+              `Also learn this part of today's goal — ${term}: ${definition}. Example: ${example}. Not an example: ${nonExample}.`,
+          ),
+        ],
+      };
+    }
   }
 
   const facts: LessonFact[] =

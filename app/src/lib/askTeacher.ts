@@ -395,7 +395,19 @@ export function explainAnotherWay(ctx: AskContext): HelpAnswer {
     }
     lines.push(...similarMathExample(math).slice(0, 2));
   } else if (ctx.lesson) {
-    const facts = ctx.lesson.facts.slice(0, 3);
+    // Complete-set lessons: explain with the fact this question is actually
+    // about (matched by term/meaning in the prompt), plus its neighbors in
+    // the set — never only the first three facts.
+    const promptText = normalize(ctx.question?.prompt ?? '');
+    const relevantIdx = ctx.lesson.facts.findIndex(
+      (f) =>
+        promptText.includes(normalize(f.term)) ||
+        promptText.includes(normalize(f.definition.split(' — ')[0])),
+    );
+    const facts =
+      relevantIdx >= 0
+        ? ctx.lesson.facts.slice(Math.max(0, relevantIdx - 1), relevantIdx + 2)
+        : ctx.lesson.facts.slice(0, 3);
     facts.forEach((f) => {
       lines.push(`${cap(f.term)}: ${f.definition}. For example, ${lowerFirst(f.example)}`);
     });
