@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useCalmClear } from '../../lib/calmClear';
+import { useMemo } from 'react';
+import AnimationShell, {
+  lerp, phase, stageAt, stageFraction, useTimeline, type AnimStage,
+} from './animations/AnimationShell';
 
 /* High-quality sample animation (Shanna review, Dec 18): plant life cycle.
    Timeline-driven SVG: one growth value drives roots, stem, leaves, flower,
@@ -8,62 +10,19 @@ import { useCalmClear } from '../../lib/calmClear';
    Calm & Clear reduce-animations or OS reduced-motion: starts paused and
    stage buttons step through still frames. */
 
-const STAGES = [
+const STAGES: AnimStage[] = [
   { label: 'Seed', note: 'A seed rests in the soil.' },
   { label: 'Sprout', note: 'Roots grow down. A sprout grows up.' },
   { label: 'Young plant', note: 'The stem and leaves grow taller.' },
   { label: 'Flower', note: 'The adult plant makes a flower.' },
   { label: 'New seeds', note: 'Seeds fall. The cycle can begin again.' },
-] as const;
-
-const DURATION_MS = 14000;
-const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
-const smooth = (n: number) => { const x = clamp01(n); return x * x * (3 - 2 * x); };
-const phase = (p: number, from: number, to: number) => smooth((p - from) / (to - from));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  return reduced;
-}
+];
 
 export default function PlantGrowthAnimation({ studentId }: { studentId?: string | null }) {
-  const calm = useCalmClear(studentId);
-  const osReduced = usePrefersReducedMotion();
-  const reduced = osReduced || (calm.enabled && calm.reduceAnimations);
-  const [progress, setProgress] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const rafRef = useRef<number | null>(null);
-  const lastRef = useRef<number | null>(null);
-
-  // Start playing only when motion is welcome; reduced-motion starts paused.
-  useEffect(() => { setPlaying(!reduced); }, [reduced]);
-
-  useEffect(() => {
-    if (!playing) { lastRef.current = null; return; }
-    const tick = (now: number) => {
-      if (lastRef.current == null) lastRef.current = now;
-      const dt = now - lastRef.current;
-      lastRef.current = now;
-      setProgress((p) => {
-        const next = p + dt / DURATION_MS;
-        return next >= 1 ? 0 : next; // gentle loop back to the seed
-      });
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
-  }, [playing]);
-
-  const stageIndex = Math.min(STAGES.length - 1, Math.floor(progress * STAGES.length));
+  const tl = useTimeline(14000, studentId);
+  const progress = tl.progress;
+  const reduced = tl.reduced;
+  const stageIndex = stageAt(progress, STAGES.length);
   const stage = STAGES[stageIndex];
 
   const scene = useMemo(() => {
@@ -82,10 +41,6 @@ export default function PlantGrowthAnimation({ studentId }: { studentId?: string
     return { root, stem, leaf1, leaf2, leaf3, flower, seeds, soilY, stemTopY, stemX, sway };
   }, [progress, reduced]);
 
-  const jumpToStage = (i: number) => {
-    setPlaying(false);
-    setProgress((i + 0.55) / STAGES.length);
-  };
 
   const petals = Array.from({ length: 10 }, (_, i) => (i / 10) * Math.PI * 2);
   const seedDrops = [
@@ -93,14 +48,10 @@ export default function PlantGrowthAnimation({ studentId }: { studentId?: string
   ];
 
   return (
-    <div className="w-full max-w-2xl">
-      <div className="overflow-hidden rounded-3xl bg-white ring-2 ring-emerald-200">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 px-4 py-2.5">
-          <p className="font-display text-lg font-bold text-navy-900">🌱 Plant Life Cycle</p>
-          <span className="pill bg-gold-100 text-gold-800 ring-gold-300">Animation sample</span>
-        </div>
-
-        <svg viewBox="0 0 640 400" className="block h-auto w-full" role="img"
+    <AnimationShell title="🌱 Plant Life Cycle" theme="emerald" stages={STAGES}
+      stageIndex={stageIndex} timeline={tl}
+      onJump={(i) => tl.jumpTo(stageFraction(i, STAGES.length))}>
+      <svg viewBox="0 0 640 400" className="block h-auto w-full" role="img"
           aria-label={`Animated plant life cycle. Current stage: ${stage.label}. ${stage.note} Stages: seed, sprout, young plant, flower, new seeds.`}>
           <defs>
             <linearGradient id="pg-sky" x1="0" y1="0" x2="0" y2="1">
@@ -195,44 +146,7 @@ export default function PlantGrowthAnimation({ studentId }: { studentId?: string
                 opacity={1 - phase(t, 0.92, 1) * 0.25} transform={`rotate(${-30 + t * 50} ${x} ${y})`} />
             );
           })}
-        </svg>
-
-        <div className="px-4 pb-2 pt-1 text-center" aria-live="polite">
-          <p className="text-[17px] font-extrabold text-navy-900">{stageIndex + 1}. {stage.label}</p>
-          <p className="text-[15px] font-medium text-navy-600">{stage.note}</p>
-          {reduced && (
-            <p className="mt-1 text-[13px] font-semibold text-teal-700">
-              Calm motion is on — tap a stage below to step through the pictures.
-            </p>
-          )}
-        </div>
-
-        <ol className="flex flex-wrap justify-center gap-1.5 px-3 pb-3">
-          {STAGES.map((s, i) => (
-            <li key={s.label}>
-              <button type="button" onClick={() => jumpToStage(i)} aria-pressed={i === stageIndex}
-                className={`min-h-[44px] rounded-full px-3.5 py-2 text-[14px] font-bold transition ${
-                  i === stageIndex
-                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-700'
-                    : 'bg-emerald-50 text-navy-800 ring-1 ring-emerald-200 hover:ring-emerald-400'
-                }`}>
-                {i + 1}. {s.label}
-              </button>
-            </li>
-          ))}
-        </ol>
-
-        <div className="flex flex-wrap justify-center gap-2 px-4 pb-4">
-          <button type="button" onClick={() => setPlaying((p) => !p)} aria-pressed={playing}
-            className="btn-primary min-h-[52px] px-7 py-3 text-base">
-            {playing ? '⏸ Pause animation' : '▶ Play animation'}
-          </button>
-          <button type="button" onClick={() => { setProgress(0); setPlaying(!reduced); }}
-            className="btn-ghost min-h-[52px] px-6 py-3 text-base">
-            ↺ Start over
-          </button>
-        </div>
-      </div>
-    </div>
+      </svg>
+    </AnimationShell>
   );
 }

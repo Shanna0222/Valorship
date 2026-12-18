@@ -6,29 +6,117 @@ import {
   type MovementKind,
   type MovementStep,
 } from '../../lib/movement';
+import { useCalmClear } from '../../lib/calmClear';
 
 /* Animated PE teacher: an inline SVG figure demonstrates each move on a
    loop (Shanna, Dec 16 — "have the P.E teach show examples or video").
    No external video. Only the selected move animates; the rest hold a
-   static pose. prefers-reduced-motion gets static poses + step cues. */
+   static pose. Calm & Clear reduce-animations or OS reduced-motion gets
+   static poses + step cues. Figure upgraded Dec 18: jointed limbs with
+   bent elbows/knees, shirt + shorts, hands, socks, and shoes — same
+   skeleton, class names, and transform origins the CSS poses rotate. */
 
 const SKIN = '#f2c29b';
+const SKIN_SHADE = '#e0a878';
 const HAIR = '#5b3a29';
 const SHIRT = '#2ea6a0';
-const PANTS = '#183154';
+const SHIRT_SHADE = '#1f7a75';
+const SHORTS = '#183154';
 const SHOE = '#e05a7a';
 const GOLD = '#d3a13d';
+const NAVY = '#183154';
 
 const FLOOR_KINDS: MovementKind[] = ['pushUp', 'plank', 'mountainClimber', 'crunch', 'mobility'];
 
 function Head({ cx, cy }: { cx: number; cy: number }) {
   return (
     <g>
-      <circle cx={cx} cy={cy} r={17} fill={SKIN} />
-      <path d={`M ${cx - 17} ${cy - 2} A 17 17 0 0 1 ${cx + 17} ${cy - 2} L ${cx + 17} ${cy - 9} A 17 13 0 0 0 ${cx - 17} ${cy - 9} Z`} fill={HAIR} />
-      <circle cx={cx - 6} cy={cy + 2} r={2.2} fill="#183154" />
-      <circle cx={cx + 6} cy={cy + 2} r={2.2} fill="#183154" />
-      <path d={`M ${cx - 6} ${cy + 8} Q ${cx} ${cy + 13} ${cx + 6} ${cy + 8}`} fill="none" stroke="#183154" strokeWidth={2.4} strokeLinecap="round" />
+      {/* neck + ears */}
+      <rect x={cx - 6} y={cy + 12} width={12} height={13} rx={5} fill={SKIN_SHADE} />
+      <circle cx={cx - 17} cy={cy + 2} r={5} fill={SKIN} />
+      <circle cx={cx + 17} cy={cy + 2} r={5} fill={SKIN} />
+      <circle cx={cx} cy={cy} r={17.5} fill={SKIN} />
+      {/* hair: cap, bun, gold headband */}
+      <circle cx={cx + 14} cy={cy - 16} r={8} fill={HAIR} />
+      <path d={`M ${cx - 17.5} ${cy - 1} A 17.5 17.5 0 0 1 ${cx + 17.5} ${cy - 1} L ${cx + 17.5} ${cy - 8} A 17.5 13 0 0 0 ${cx - 17.5} ${cy - 8} Z`} fill={HAIR} />
+      <path d={`M ${cx - 17} ${cy - 6} A 17.5 15 0 0 1 ${cx + 17} ${cy - 6}`} fill="none" stroke={GOLD} strokeWidth={4} strokeLinecap="round" />
+      <circle cx={cx + 14} cy={cy - 16} r={3.4} fill={GOLD} />
+      {/* face */}
+      <path d={`M ${cx - 9} ${cy - 2} q3 -2.4 6 0 M ${cx + 3} ${cy - 2} q3 -2.4 6 0`} fill="none" stroke={HAIR} strokeWidth={1.9} strokeLinecap="round" />
+      <circle cx={cx - 6} cy={cy + 2.5} r={2.3} fill={NAVY} />
+      <circle cx={cx + 6} cy={cy + 2.5} r={2.3} fill={NAVY} />
+      <circle cx={cx - 5.2} cy={cy + 1.7} r={0.8} fill="#fff" />
+      <circle cx={cx + 6.8} cy={cy + 1.7} r={0.8} fill="#fff" />
+      <path d={`M ${cx} ${cy + 4} q1.6 2.4 0 4`} fill="none" stroke={SKIN_SHADE} strokeWidth={1.8} strokeLinecap="round" />
+      <path d={`M ${cx - 6} ${cy + 9} Q ${cx} ${cy + 14.5} ${cx + 6} ${cy + 9}`} fill="none" stroke={NAVY} strokeWidth={2.4} strokeLinecap="round" />
+      <circle cx={cx - 11} cy={cy + 7} r={3.6} fill="#f4a9bc" opacity={0.75} />
+      <circle cx={cx + 11} cy={cy + 7} r={3.6} fill="#f4a9bc" opacity={0.75} />
+    </g>
+  );
+}
+
+/** Shoe at an ankle point; `dir` 1 toes right, -1 toes left. */
+function Shoe({ x, y, dir = 1 }: { x: number; y: number; dir?: 1 | -1 }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${dir} 1)`}>
+      <path d="M-7 -5 L3 -5 Q15 -4 17 2 L17 6 L-8 6 Q-9 -1 -7 -5 Z" fill={SHOE} />
+      <path d="M-8 6 L17 6 L17 9.5 L-8 9.5 Z" fill="#ffffff" stroke="#d8dee9" strokeWidth={1} />
+      <path d="M0 -4 L5 1 M5 -4 L10 1" stroke="#ffffff" strokeWidth={2} strokeLinecap="round" />
+      <rect x={-8} y={-8} width={11} height={5} rx={2.5} fill="#ffffff" />
+    </g>
+  );
+}
+
+/** Hand with a thumb, at the end of a forearm. */
+function Hand({ x, y }: { x: number; y: number }) {
+  return (
+    <g>
+      <circle cx={x} cy={y} r={7.5} fill={SKIN} />
+      <circle cx={x + 6} cy={y - 3} r={3.4} fill={SKIN} />
+      <path d={`M ${x - 4} ${y + 5} q4 3 8 0`} fill="none" stroke={SKIN_SHADE} strokeWidth={1.8} strokeLinecap="round" />
+    </g>
+  );
+}
+
+/** Jointed arm: shirt sleeve, upper arm, bent elbow, forearm, hand. */
+function Arm({ shoulder, elbow, hand }: {
+  shoulder: [number, number]; elbow: [number, number]; hand: [number, number];
+}) {
+  const mid: [number, number] = [
+    shoulder[0] + (elbow[0] - shoulder[0]) * 0.45,
+    shoulder[1] + (elbow[1] - shoulder[1]) * 0.45,
+  ];
+  return (
+    <g strokeLinecap="round" strokeLinejoin="round">
+      <line x1={mid[0]} y1={mid[1]} x2={elbow[0]} y2={elbow[1]} stroke={SKIN} strokeWidth={10.5} />
+      <line x1={elbow[0]} y1={elbow[1]} x2={hand[0]} y2={hand[1]} stroke={SKIN} strokeWidth={9.5} />
+      <circle cx={elbow[0]} cy={elbow[1]} r={5.5} fill={SKIN} />
+      <line x1={shoulder[0]} y1={shoulder[1]} x2={mid[0]} y2={mid[1]} stroke={SHIRT} strokeWidth={15} />
+      <circle cx={mid[0]} cy={mid[1]} r={7.5} fill={SHIRT_SHADE} />
+      <Hand x={hand[0]} y={hand[1]} />
+    </g>
+  );
+}
+
+/** Jointed leg: shorts, thigh, bent knee, shin, sock, shoe. */
+function Leg({ hip, knee, ankle, dir }: {
+  hip: [number, number]; knee: [number, number]; ankle: [number, number]; dir: 1 | -1;
+}) {
+  const midThigh: [number, number] = [
+    hip[0] + (knee[0] - hip[0]) * 0.52,
+    hip[1] + (knee[1] - hip[1]) * 0.52,
+  ];
+  return (
+    <g strokeLinecap="round" strokeLinejoin="round">
+      <line x1={midThigh[0]} y1={midThigh[1]} x2={knee[0]} y2={knee[1]} stroke={SKIN} strokeWidth={11} />
+      <line x1={knee[0]} y1={knee[1]} x2={ankle[0]} y2={ankle[1]} stroke={SKIN} strokeWidth={10} />
+      <circle cx={knee[0]} cy={knee[1]} r={6} fill={SKIN} />
+      {/* shorts leg + gold cuff */}
+      <line x1={hip[0]} y1={hip[1]} x2={midThigh[0]} y2={midThigh[1]} stroke={SHORTS} strokeWidth={17} />
+      <circle cx={midThigh[0]} cy={midThigh[1]} r={8.5} fill={SHORTS} />
+      <line x1={midThigh[0] - 7} y1={midThigh[1] + 5} x2={midThigh[0] + 7} y2={midThigh[1] + 5}
+        stroke={GOLD} strokeWidth={3.5} />
+      <Shoe x={ankle[0]} y={ankle[1]} dir={dir} />
     </g>
   );
 }
@@ -52,26 +140,27 @@ function StandingFigure({ kind }: { kind: MovementKind }) {
       )}
       <g className="pe-legs">
         <g className="pe-leg-l">
-          <polyline points="110,108 96,138 88,170" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
-          <ellipse cx={86} cy={175} rx={12} ry={6} fill={SHOE} />
+          <Leg hip={[104, 106]} knee={[96, 138]} ankle={[90, 166]} dir={-1} />
         </g>
         <g className="pe-leg-r">
-          <polyline points="110,108 124,138 132,170" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
-          <ellipse cx={134} cy={175} rx={12} ry={6} fill={SHOE} />
+          <Leg hip={[116, 106]} knee={[124, 138]} ankle={[130, 166]} dir={1} />
         </g>
       </g>
       <g className="pe-upper">
-        <line x1={110} y1={52} x2={110} y2={110} stroke={SHIRT} strokeWidth={19} strokeLinecap="round" />
-        {kind === 'breathing' && <circle className="pe-chest" cx={110} cy={80} r={13} fill="#57c4bd" opacity={0.8} />}
+        {/* shirt torso */}
+        <path d="M93 57 Q110 50 127 57 L123 112 Q110 118 97 112 Z" fill={SHIRT} />
+        <path d="M93 57 Q110 50 127 57 L126 68 Q110 61 94 68 Z" fill={SHIRT_SHADE} opacity={0.55} />
+        <path d="M100 54 Q110 62 120 54" fill="none" stroke={GOLD} strokeWidth={4} strokeLinecap="round" />
+        {/* gold V shield on the chest */}
+        <path d="M101 76 L110 92 L119 76 L114.5 76 L110 84 L105.5 76 Z" fill={GOLD} />
+        <rect x={96} y={104} width={28} height={9} rx={4} fill={SHORTS} />
+        <rect x={96} y={104} width={28} height={3.5} rx={1.75} fill={GOLD} />
+        {kind === 'breathing' && <circle className="pe-chest" cx={110} cy={82} r={13} fill="#57c4bd" opacity={0.8} />}
         <g className="pe-arm-l">
-          <polyline points="110,66 88,84 78,104" fill="none" stroke={SKIN} strokeWidth={11} strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx={110} cy={66} r={9} fill={SHIRT} />
-          <circle cx={78} cy={104} r={7} fill={SKIN} />
+          <Arm shoulder={[110, 66]} elbow={[88, 84]} hand={[78, 105]} />
         </g>
         <g className="pe-arm-r">
-          <polyline points="110,66 132,84 142,104" fill="none" stroke={SKIN} strokeWidth={11} strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx={110} cy={66} r={9} fill={SHIRT} />
-          <circle cx={142} cy={104} r={7} fill={SKIN} />
+          <Arm shoulder={[110, 66]} elbow={[132, 84]} hand={[142, 105]} />
         </g>
         <Head cx={110} cy={36} />
       </g>
@@ -97,13 +186,15 @@ function FloorFigure({ kind }: { kind: MovementKind }) {
   if (kind === 'crunch') {
     return (
       <g className={`pe-figure pe-kind-${kind}`}>
-        <polyline points="118,150 150,118 158,166" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
-        <polyline points="118,158 146,130 150,168" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" opacity={0.75} />
-        <ellipse cx={162} cy={172} rx={12} ry={6} fill={SHOE} />
+        <g opacity={0.78}>
+          <Leg hip={[116, 156]} knee={[144, 128]} ankle={[148, 164]} dir={1} />
+        </g>
+        <Leg hip={[118, 148]} knee={[152, 116]} ankle={[160, 162]} dir={1} />
         <g className="pe-crunch-upper">
-          <line x1={118} y1={152} x2={70} y2={128} stroke={SHIRT} strokeWidth={19} strokeLinecap="round" />
-          <polyline points="82,132 62,112 48,124" fill="none" stroke={SKIN} strokeWidth={11} strokeLinecap="round" strokeLinejoin="round" />
-          <Head cx={52} cy={116} />
+          <line x1={118} y1={150} x2={72} y2={126} stroke={SHIRT} strokeWidth={20} strokeLinecap="round" />
+          <line x1={104} y1={143} x2={92} y2={137} stroke={GOLD} strokeWidth={5} strokeLinecap="round" />
+          <Arm shoulder={[82, 130]} elbow={[62, 110]} hand={[46, 122]} />
+          <Head cx={52} cy={114} />
         </g>
       </g>
     );
@@ -112,12 +203,12 @@ function FloorFigure({ kind }: { kind: MovementKind }) {
     return (
       <g className={`pe-figure pe-kind-${kind}`}>
         <g className="pe-catcow">
-          <path d="M64 112 Q112 88 158 112" fill="none" stroke={SHIRT} strokeWidth={19} strokeLinecap="round" />
-          <Head cx={48} cy={112} />
+          <path d="M64 112 Q112 86 158 112" fill="none" stroke={SHIRT} strokeWidth={20} strokeLinecap="round" />
+          <path d="M96 96 Q112 90 128 96" fill="none" stroke={GOLD} strokeWidth={5} strokeLinecap="round" />
+          <Head cx={48} cy={110} />
         </g>
-        <line x1={70} y1={114} x2={70} y2={166} stroke={SKIN} strokeWidth={11} strokeLinecap="round" />
-        <polyline points="154,112 154,150 184,166" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
-        <ellipse cx={188} cy={170} rx={11} ry={6} fill={SHOE} />
+        <Arm shoulder={[72, 112]} elbow={[68, 140]} hand={[70, 166]} />
+        <Leg hip={[152, 110]} knee={[154, 148]} ankle={[182, 162]} dir={1} />
       </g>
     );
   }
@@ -127,26 +218,27 @@ function FloorFigure({ kind }: { kind: MovementKind }) {
       {plank && <circle className="pe-breath-ring" cx={112} cy={112} r={62} fill="none" stroke={GOLD} strokeWidth={3} opacity={0.4} />}
       <g className="pe-floor-legs">
         <g className="pe-floor-leg-l">
-          <polyline points="146,126 174,148 198,164" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
-          <ellipse cx={201} cy={168} rx={11} ry={6} fill={SHOE} />
+          <Leg hip={[144, 124]} knee={[172, 146]} ankle={[196, 160]} dir={1} />
         </g>
-        <g className="pe-floor-leg-r">
-          <polyline points="146,134 170,154 192,168" fill="none" stroke={PANTS} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" opacity={0.72} />
-          <ellipse cx={195} cy={172} rx={11} ry={6} fill={SHOE} opacity={0.85} />
+        <g className="pe-floor-leg-r" opacity={0.78}>
+          <Leg hip={[144, 132]} knee={[168, 152]} ankle={[190, 164]} dir={1} />
         </g>
       </g>
       <g className="pe-floor-body">
-        <line x1={78} y1={102} x2={148} y2={128} stroke={SHIRT} strokeWidth={19} strokeLinecap="round" />
-        <Head cx={60} cy={96} />
+        <line x1={78} y1={102} x2={148} y2={128} stroke={SHIRT} strokeWidth={20} strokeLinecap="round" />
+        <line x1={104} y1={112} x2={118} y2={117} stroke={GOLD} strokeWidth={5} strokeLinecap="round" />
+        <Head cx={60} cy={94} />
       </g>
       {plank ? (
-        <g stroke={SKIN} strokeWidth={11} strokeLinecap="round" fill="none">
-          <polyline points="84,108 76,158 108,164" />
+        <g>
+          <Arm shoulder={[84, 106]} elbow={[76, 156]} hand={[106, 162]} />
         </g>
       ) : (
-        <g className="pe-push-arms" stroke={SKIN} strokeWidth={11} strokeLinecap="round" fill="none">
-          <line x1={84} y1={106} x2={84} y2={166} />
-          <line x1={96} y1={110} x2={96} y2={166} opacity={0.65} />
+        <g className="pe-push-arms">
+          <g opacity={0.7}>
+            <Arm shoulder={[96, 108]} elbow={[98, 138]} hand={[96, 164]} />
+          </g>
+          <Arm shoulder={[84, 104]} elbow={[82, 136]} hand={[84, 164]} />
         </g>
       )}
     </g>
@@ -183,10 +275,16 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-export default function MovementDemo({ steps }: { steps: MovementStep[] }) {
-  const reduced = usePrefersReducedMotion();
+export default function MovementDemo({ steps, studentId }: {
+  steps: MovementStep[];
+  studentId?: string | null;
+}) {
+  const osReduced = usePrefersReducedMotion();
+  const calm = useCalmClear(studentId);
+  const reduced = osReduced || (calm.enabled && calm.reduceAnimations);
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [restartKey, setRestartKey] = useState(0);
   const safeSelected = Math.min(selected, steps.length - 1);
   const step = steps[safeSelected];
   const kind = useMemo(() => step.move ?? inferMovementKind(step.label, step.note), [step]);
@@ -219,7 +317,7 @@ export default function MovementDemo({ steps }: { steps: MovementStep[] }) {
           <span className="pill bg-gold-100 text-gold-800 ring-gold-300">🔢 {count}</span>
         </div>
         <div className="mx-auto h-[260px] max-w-[340px] px-4 pt-2 sm:h-[300px]">
-          <MovementFigure kind={kind} label={step.label} animated={!reduced} paused={!isPlaying} />
+          <MovementFigure key={`${kind}-${restartKey}`} kind={kind} label={step.label} animated={!reduced} paused={!isPlaying} />
         </div>
         <ol className="flex flex-wrap justify-center gap-2 px-4 pb-2">
           {cues.map((cue, i) => (
@@ -228,20 +326,29 @@ export default function MovementDemo({ steps }: { steps: MovementStep[] }) {
             </li>
           ))}
         </ol>
-        <div className="flex justify-center px-4 pb-4 pt-1">
+        <div className="flex flex-wrap justify-center gap-2 px-4 pb-4 pt-1">
           {reduced ? (
             <p className="text-center text-[14px] font-semibold text-navy-600">
-              🖼️ Still pictures are on (reduced motion). Follow the numbered steps above.
+              🖼️ Still pictures are on (calm motion). Tap a move card below and follow the numbered steps.
             </p>
           ) : (
-            <button
-              type="button"
-              onClick={() => setPlaying((p) => !p)}
-              aria-pressed={isPlaying}
-              className="btn-primary min-h-[52px] px-7 py-3 text-base"
-            >
-              {isPlaying ? '⏸ Pause the example' : '▶ Watch the example'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setPlaying((p) => !p)}
+                aria-pressed={isPlaying}
+                className="btn-primary min-h-[52px] px-7 py-3 text-base"
+              >
+                {isPlaying ? '⏸ Pause the example' : '▶ Watch the example'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setRestartKey((k) => k + 1); setPlaying(true); }}
+                className="btn-ghost min-h-[52px] px-6 py-3 text-base"
+              >
+                ↺ Start over
+              </button>
+            </>
           )}
         </div>
       </div>

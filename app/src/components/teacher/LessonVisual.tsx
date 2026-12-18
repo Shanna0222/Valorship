@@ -1,6 +1,10 @@
 import type { LessonVisualSpec } from '../../lib/lessons';
 import MovementDemo from './MovementDemo';
-import PlantGrowthAnimation from './PlantGrowthAnimation';
+import LifeCycleAnimation from './LifeCycleAnimation';
+import WaterCycleAnimation from './animations/WaterCycleAnimation';
+import DivisionGroupsAnimation from './animations/DivisionGroupsAnimation';
+import CompassMapAnimation from './animations/CompassMapAnimation';
+import SpanishSceneAnimation from './animations/SpanishSceneAnimation';
 import { movementStep, type MovementStep } from '../../lib/movement';
 
 /* Inline SVG visual models for AI Teacher lessons. No external images. */
@@ -589,36 +593,14 @@ function MusicStaffVisual() {
   );
 }
 
-function SceneLabelsVisual() {
-  const items = [
-    { icon: '🏠', es: 'la casa', en: 'the house' }, { icon: '🐶', es: 'el perro', en: 'the dog' },
-    { icon: '🌳', es: 'el árbol', en: 'the tree' }, { icon: '☀️', es: 'el sol', en: 'the sun' },
-    { icon: '📚', es: 'el libro', en: 'the book' }, { icon: '🍎', es: 'la manzana', en: 'the apple' },
-  ];
-  return (
-    <div className="w-full max-w-2xl" role="img" aria-label="Spanish picture labels: la casa the house, el perro the dog, el arbol the tree, el sol the sun, el libro the book, la manzana the apple.">
-      <p className="mb-3 text-center font-display text-xl font-bold text-navy-900">🇪🇸 Mira la foto — look at the picture!</p>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {items.map(it => (
-          <div key={it.es} className="rounded-2xl bg-white px-3 py-3 text-center ring-2 ring-gold-200">
-            <div className="text-5xl">{it.icon}</div>
-            <p className="mt-1 font-display text-xl font-bold text-navy-900">{it.es}</p>
-            <p className="text-[14px] text-navy-600">{it.en}</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function MovementVisual({ customSteps }: { customSteps?: MovementStep[] }) {
+function MovementVisual({ customSteps, studentId }: { customSteps?: MovementStep[]; studentId?: string | null }) {
   const steps = customSteps && customSteps.length > 0 ? customSteps : [
     movementStep('🧍', 'Stand tall and warm up', 'march in place for 1 minute'),
     movementStep('🤸', 'Jumping jacks', '10 slow jumping jacks'),
     movementStep('🦵', 'Land soft', 'bend your knees, quiet feet'),
     movementStep('🧘', 'Cool down and breathe', 'stretch and breathe slow'),
   ];
-  return <MovementDemo steps={steps} />;
+  return <MovementDemo steps={steps} studentId={studentId} />;
 }
 
 function WordTilesVisual({ words }: { words: string[] }) {
@@ -772,7 +754,17 @@ export default function LessonVisual({ visual, studentId }: { visual: LessonVisu
     case 'cycle':
       return (<Frame caption={visual.caption}><CycleVisual title={visual.title} stages={visual.stages} /></Frame>);
     case 'plantGrowth':
-      return (<Frame caption={visual.caption}><PlantGrowthAnimation studentId={studentId} /></Frame>);
+      return (<Frame caption={visual.caption}><LifeCycleAnimation studentId={studentId} initial="plant" /></Frame>);
+    case 'animalCycle':
+      return (<Frame caption={visual.caption}><LifeCycleAnimation studentId={studentId} initial="animal" /></Frame>);
+    case 'waterCycle':
+      return (<Frame caption={visual.caption}><WaterCycleAnimation studentId={studentId} /></Frame>);
+    case 'divisionGroups':
+      return (<Frame caption={visual.caption}><DivisionGroupsAnimation total={visual.total} groups={visual.groups} studentId={studentId} /></Frame>);
+    case 'compassMap':
+      return (<Frame caption={visual.caption}><CompassMapAnimation studentId={studentId} /></Frame>);
+    case 'spanishScene':
+      return (<Frame caption={visual.caption}><SpanishSceneAnimation items={visual.items} studentId={studentId} /></Frame>);
     case 'foodChain':
       return (<Frame caption={visual.caption}><FoodChainVisual /></Frame>);
     case 'storyMap':
@@ -782,9 +774,9 @@ export default function LessonVisual({ visual, studentId }: { visual: LessonVisu
     case 'musicStaff':
       return (<Frame caption={visual.caption}><MusicStaffVisual /></Frame>);
     case 'sceneLabels':
-      return (<Frame caption={visual.caption}><SceneLabelsVisual /></Frame>);
+      return (<Frame caption={visual.caption}><SpanishSceneAnimation studentId={studentId} /></Frame>);
     case 'movement':
-      return (<Frame caption={visual.caption}><MovementVisual customSteps={visual.steps} /></Frame>);
+      return (<Frame caption={visual.caption}><MovementVisual customSteps={visual.steps} studentId={studentId} /></Frame>);
     case 'wordTiles':
       return (<Frame caption={visual.caption}><WordTilesVisual words={visual.words} /></Frame>);
     case 'fullSet':
