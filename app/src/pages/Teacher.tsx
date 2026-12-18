@@ -118,7 +118,15 @@ const COINS_PER_FIRST_TRY = 2;
 const COIN_SESSION_CAP = 20;
 
 type Phase = 'lesson' | 'practice' | 'results';
-type Feedback = { kind: 'correct' | 'wrong' | 'revealed'; message: string } | null;
+/* Anti-cheat (Dec 18): a wrong answer is marked wrong and retried with a
+   hint; after the last try the question is 'missed' and we move on — the
+   correct choice is never lit up green and the answer is never stated. */
+type Feedback = {
+  kind: 'correct' | 'wrong' | 'missed';
+  message: string;
+  /** The student's own wrong pick, so only that choice is marked wrong. */
+  given?: string;
+} | null;
 
 /** In-progress workbook session snapshot (autosaved on every change). */
 interface WorkbookSave {
@@ -145,7 +153,7 @@ interface WorkbookSave {
 interface LessonSave {
   skillId: string;
   subject: Subject;
-  guidedState: Record<number, 'hint' | 'answer'>;
+  guidedState: Record<number, 'hint' | 'how'>;
   status: 'in-progress' | 'done';
   scrollY: number;
   updatedAt: string;
@@ -282,7 +290,7 @@ export default function Teacher() {
   });
   const [breaks, setBreaks] = useState<SchoolBreak[]>([]);
   const [fridayOverride, setFridayOverride] = useState(false);
-  const [guidedState, setGuidedState] = useState<Record<number, 'hint' | 'answer'>>({});
+  const [guidedState, setGuidedState] = useState<Record<number, 'hint' | 'how'>>({});
   // Teacher voice (read-aloud) ----------------------------------------------
   const [autoRead, setAutoRead] = useState<boolean>(() => loadAutoRead());
   const [voiceURI, setVoiceURI] = useState<string | null>(() => loadVoiceURI());
@@ -586,10 +594,16 @@ export default function Teacher() {
     setGuidedLoadedFor(key);
     const save = loadAutosave<LessonSave>(key);
     // Legacy guided-only saves from before lesson progress existed.
-    const legacy = loadAutosave<Record<number, 'hint' | 'answer'>>(
+    const legacy = loadAutosave<Record<number, string>>(
       autosaveKey('guided', selectedStudent, activeSkill.id),
     );
-    setGuidedState(save?.guidedState ?? legacy ?? {});
+    // Anti-cheat migration: old saves could hold 'answer' (answer shown);
+    // downgrade those to 'how' so a restored lesson never shows an answer.
+    const cleanGuided = (g: Record<number, string> | null | undefined) =>
+      Object.fromEntries(
+        Object.entries(g ?? {}).map(([k, v]) => [k, v === 'hint' ? 'hint' : 'how']),
+      ) as Record<number, 'hint' | 'how'>;
+    setGuidedState(cleanGuided(save?.guidedState ?? legacy));
     setLessonStatus(save?.status ?? 'in-progress');
     // Cross-device merge: if Supabase has a newer copy of this lesson's
     // progress (finished on another device), it wins over the device copy.
@@ -597,12 +611,12 @@ export default function Teacher() {
     fetchLessonProgress(selectedStudent, activeSkill.id).then((remote) => {
       if (cancelled || !remote) return;
       if (save && remote.updatedAt <= save.updatedAt) return;
-      setGuidedState(remote.guidedState);
+      setGuidedState(cleanGuided(remote.guidedState));
       setLessonStatus(remote.status);
       saveAutosave(key, {
         skillId: activeSkill.id,
         subject: activeSkill.subject,
-        guidedState: remote.guidedState,
+        guidedState: cleanGuided(remote.guidedState),
         status: remote.status,
         scrollY: remote.scrollY,
         updatedAt: remote.updatedAt,
@@ -781,7 +795,18 @@ export default function Teacher() {
     setInput(save.input);
     setSelectedChoice(save.selectedChoice);
     setAttempts(save.attempts);
-    setFeedback(save.feedback);
+    // Anti-cheat migration: old saves could hold a 'revealed' feedback
+    // whose message states the answer — scrub it to a no-answer 'missed'.
+    setFeedback(
+      save.feedback && (save.feedback.kind as string) === 'revealed'
+        ? {
+            kind: 'missed',
+            message:
+              "That one needs more practice, so we will move on and come back to this skill. Your parent can review it with you.",
+            given: save.selectedChoice ?? save.input,
+          }
+        : save.feedback,
+    );
     setFirstTryCorrect(save.firstTryCorrect);
     setCorrectCount(save.correctCount);
     setCurrentDrawing(save.currentDrawing ?? NO_DRAWING);
@@ -1136,7 +1161,7 @@ export default function Teacher() {
 
   const currentQuestion = questions[qIndex];
   const questionCompleted =
-    feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+    feedback?.kind === 'correct' || feedback?.kind === 'missed';
 
   // Make the next step obvious: focus "Next question" once answered,
   // and put the cursor in the answer box for each new typed question.
@@ -1300,7 +1325,7 @@ export default function Teacher() {
   }, [autoRead, speechSupported, tab, phase, qIndex, currentQuestion?.prompt, selectedStudent]);
 
   function checkCurrent() {
-    if (!currentQuestion || feedback?.kind === 'correct' || feedback?.kind === 'revealed') return;
+    if (!currentQuestion || feedback?.kind === 'correct' || feedback?.kind === 'missed') return;
     const given = currentQuestion.kind === 'choice' ? (selectedChoice ?? '') : input;
     if (!given.trim()) return;
 
@@ -1357,15 +1382,15 @@ export default function Teacher() {
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
     if (nextAttempts >= 2) {
-      const message = `Let's work through this one together. The answer is ${currentQuestion.answer}${currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}. ${currentQuestion.explanation}`;
-      setFeedback({ kind: 'revealed', message });
+      const message = `Not yet — that one needs more practice, so we will move on and come back to this skill. Remember the hint: ${currentQuestion.hint} Your parent can review this one with you.`;
+      setFeedback({ kind: 'missed', message, given: given.trim() });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
       }
     } else {
       const message = `Not yet. Let's look at it again. Hint: ${currentQuestion.hint} Take your time and try once more.`;
-      setFeedback({ kind: 'wrong', message });
+      setFeedback({ kind: 'wrong', message, given: given.trim() });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
@@ -2364,13 +2389,16 @@ export default function Teacher() {
                                   <strong>Hint:</strong> {guided.hint}
                                 </p>
                               )}
-                              {guidedState[i] === 'answer' && (
-                                <p className="mt-2.5 rounded-2xl bg-emerald-50 px-4 py-3 text-[15px] leading-relaxed text-emerald-900 ring-1 ring-emerald-200">
-                                  <strong>Answer: {guided.answer}.</strong> {guided.explanation}
+                              {guidedState[i] === 'how' && (
+                                <p className="mt-2.5 rounded-2xl bg-sky-50 px-4 py-3 text-[15px] leading-relaxed text-sky-900 ring-1 ring-sky-200">
+                                  <strong>Here is how:</strong> {guided.hint} Use our
+                                  strategy, “{lesson.strategyName}” —{' '}
+                                  {lesson.teachSteps[0] ?? lesson.goal} Now try it
+                                  yourself, one step at a time.
                                 </p>
                               )}
                               <div className="mt-3.5 flex flex-wrap gap-2.5">
-                                {guidedState[i] !== 'hint' && guidedState[i] !== 'answer' && (
+                                {guidedState[i] !== 'hint' && guidedState[i] !== 'how' && (
                                   <button
                                     type="button"
                                     onClick={() => setGuidedState((prev) => ({ ...prev, [i]: 'hint' }))}
@@ -2379,13 +2407,13 @@ export default function Teacher() {
                                     I would like a hint
                                   </button>
                                 )}
-                                {guidedState[i] !== 'answer' && (
+                                {guidedState[i] !== 'how' && (
                                   <button
                                     type="button"
-                                    onClick={() => setGuidedState((prev) => ({ ...prev, [i]: 'answer' }))}
+                                    onClick={() => setGuidedState((prev) => ({ ...prev, [i]: 'how' }))}
                                     className="btn-navy min-h-[48px] px-5 py-2.5 text-[15px]"
                                   >
-                                    Show answer
+                                    Show me how
                                   </button>
                                 )}
                               </div>
@@ -2576,7 +2604,7 @@ export default function Teacher() {
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-gold-300 to-gold-500 transition-all duration-500"
                         style={{
-                          width: `${((qIndex + (feedback?.kind === 'correct' || feedback?.kind === 'revealed' ? 1 : 0)) / questions.length) * 100}%`,
+                          width: `${((qIndex + (feedback?.kind === 'correct' || feedback?.kind === 'missed' ? 1 : 0)) / questions.length) * 100}%`,
                         }}
                       />
                     </div>
@@ -2613,8 +2641,14 @@ export default function Teacher() {
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       {currentQuestion.choices?.map((choice) => {
                         const isPicked = selectedChoice === choice;
-                        const isAnswer = feedback && choice === currentQuestion.answer;
-                        const locked = feedback?.kind === 'correct' || feedback?.kind === 'revealed';
+                        // Anti-cheat: green only on the student's OWN correct
+                        // pick; a wrong pick is marked rose. The correct
+                        // choice is never highlighted after a wrong answer.
+                        const isRightPick = feedback?.kind === 'correct' && isPicked;
+                        const isWrongPick =
+                          (feedback?.kind === 'wrong' || feedback?.kind === 'missed') &&
+                          feedback.given === choice;
+                        const locked = feedback?.kind === 'correct' || feedback?.kind === 'missed';
                         return (
                           <button
                             key={choice}
@@ -2623,20 +2657,26 @@ export default function Teacher() {
                             aria-pressed={isPicked}
                             onClick={() => setSelectedChoice(choice)}
                             className={`min-h-[60px] rounded-3xl border-2 px-5 py-3.5 text-left text-lg font-semibold transition duration-200 disabled:cursor-default ${
-                              isAnswer
+                              isRightPick
                                 ? 'border-emerald-400 bg-emerald-50 text-emerald-800'
-                                : isPicked
+                                : isWrongPick
+                                  ? 'border-rose-400 bg-rose-50 text-rose-800'
+                                  : isPicked
                                   ? 'border-gold-500 bg-gold-50 text-navy-900 shadow-gold'
                                   : 'border-navy-100 bg-white text-navy-800 hover:border-gold-300 hover:bg-gold-50'
                             }`}
                           >
                             <span className="flex items-center justify-between gap-3">
                               <span>{choice}</span>
-                              {isPicked && !isAnswer && (
+                              {isWrongPick ? (
+                                <span aria-label="Your answer — not correct" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-500 font-bold text-white">
+                                  ✕
+                                </span>
+                              ) : isPicked ? (
                                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gold-500 text-navy-950">
                                   <IconCheck className="h-4 w-4" />
                                 </span>
-                              )}
+                              ) : null}
                             </span>
                           </button>
                         );
@@ -2652,7 +2692,7 @@ export default function Teacher() {
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
-                            if (feedback?.kind === 'correct' || feedback?.kind === 'revealed') {
+                            if (feedback?.kind === 'correct' || feedback?.kind === 'missed') {
                               nextQuestion();
                             } else {
                               checkCurrent();
@@ -2665,8 +2705,12 @@ export default function Teacher() {
                         spellCheck={false}
                         placeholder={currentQuestion.placeholder ?? 'Type your answer'}
                         aria-label="Your answer"
-                        disabled={feedback?.kind === 'correct' || feedback?.kind === 'revealed'}
-                        className="input mt-0 min-h-[64px] w-full max-w-sm rounded-3xl px-6 text-center font-display text-3xl font-bold disabled:opacity-70"
+                        disabled={feedback?.kind === 'correct' || feedback?.kind === 'missed'}
+                        className={`input mt-0 min-h-[64px] w-full max-w-sm rounded-3xl px-6 text-center font-display text-3xl font-bold disabled:opacity-70 ${
+                          feedback?.kind === 'wrong' || feedback?.kind === 'missed'
+                            ? 'border-rose-400 bg-rose-50 text-rose-800'
+                            : ''
+                        }`}
                       />
                       {currentQuestion.unit && (
                         <span className="text-lg font-semibold text-navy-500">
@@ -2682,7 +2726,7 @@ export default function Teacher() {
                       className={`mt-6 rounded-3xl border px-5 py-4 text-[16px] font-medium leading-relaxed ${
                         feedback.kind === 'correct'
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                          : feedback.kind === 'revealed'
+                           : feedback.kind === 'missed'
                             ? 'border-sky-200 bg-sky-50 text-sky-900'
                             : 'border-amber-200 bg-amber-50 text-amber-900'
                       }`}
@@ -2753,7 +2797,7 @@ export default function Teacher() {
                         question: currentQuestion,
                         mode: 'practice',
                         attempts,
-                        completed: questionCompleted,
+                        completed: feedback?.kind === 'correct',
                       }}
                     />
                     {speechSupported && (
