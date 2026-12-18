@@ -30,6 +30,11 @@ export type LessonVisualSpec =
   | { kind: 'map'; caption: string }
   | { kind: 'cycle'; title: string; stages: { label: string; icon: string }[]; caption: string }
   | { kind: 'plantGrowth'; caption: string }
+  | { kind: 'animalCycle'; caption: string }
+  | { kind: 'waterCycle'; caption: string }
+  | { kind: 'divisionGroups'; total: number; groups: number; caption: string }
+  | { kind: 'compassMap'; caption: string }
+  | { kind: 'spanishScene'; items?: { es: string; en: string; icon: string }[]; caption: string }
   | { kind: 'foodChain'; caption: string }
   | { kind: 'storyMap'; caption: string }
   | { kind: 'keyboard'; caption: string }
@@ -477,7 +482,7 @@ function mathDivide(c: Ctx): LessonDraft {
         answer: fmt(each + 1),
       },
     ],
-    visual: { kind: 'sharing', total, groups, caption: `${total} shared into ${groups} equal groups — ${each} in each group. Use the drawing board in practice to share dots the same way.` },
+    visual: { kind: 'divisionGroups', total, groups, caption: `👀 Watch the animation: ${total} dots dealt one at a time into ${groups} equal groups — ${each} in each group. Pause it or tap a stage to look closely, then use the drawing board in practice to share dots the same way.` },
     guided: [
       {
         prompt: `What is ${total} ÷ ${each}?`,
@@ -1211,7 +1216,7 @@ function scienceLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Life cycle stages',
-      visual: { kind: 'plantGrowth', caption: '👀 Watch the animation: seed → sprout → young plant → flower → new seeds. Pause it or tap a stage to look closely. The new seeds can grow, and the cycle begins again.' },
+      visual: { kind: 'plantGrowth', caption: '👀 Watch both animations: 🌱 plant — seed → sprout → young plant → flower → new seeds, and 🦋 butterfly — egg → caterpillar → chrysalis → butterfly → new eggs. Tap the tabs to switch, pause, or tap a stage to look closely.' },
       guided: [
         { prompt: 'Which stage comes first in a plant life cycle: sprout or seed?', hint: 'Life starts small and grows.', answer: 'seed', explanation: 'The seed comes first, then it sprouts.' },
         { prompt: 'A caterpillar changing into a butterfly is called what?', hint: 'It is a big change in body form.', answer: 'metamorphosis', explanation: 'Metamorphosis is the big body-form change in the life cycle.' },
@@ -1414,7 +1419,7 @@ function scienceLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'The water cycle loop',
-      visual: { kind: 'cycle', title: '💧 The Water Cycle', stages: [{label:'Evaporation',icon:'☀️'},{label:'Condensation',icon:'☁️'},{label:'Precipitation',icon:'🌧️'},{label:'Collection',icon:'🏞️'}], caption: '👀 Look at the picture: the sun lifts water up (evaporation), clouds form (condensation), rain falls (precipitation), water collects in lakes and rivers — then it repeats.' },
+      visual: { kind: 'waterCycle', caption: '👀 Watch the animation: the sun lifts water up (evaporation), clouds form (condensation), rain falls (precipitation), water collects in the lake — then it repeats. Pause it or tap a stage to look closely.' },
       guided: [
         { prompt: 'A wet sidewalk dries in the sun. Which process is that?', hint: 'Liquid water becoming invisible vapor…', answer: 'evaporation', explanation: 'The sun’s heat evaporates the water into vapor.' },
         { prompt: 'Snow falling from a cloud is which part of the cycle?', hint: 'Water falling to Earth…', answer: 'precipitation', explanation: 'Rain, snow, sleet, and hail are all precipitation.' },
@@ -1868,7 +1873,7 @@ function socialLesson(c: Ctx): LessonDraft {
         },
       ],
       visualTitle: 'Map of Valor Valley',
-      visual: { kind: 'map', caption: '👀 Look at the picture: the Blue River winds down to Lake Hope. The gold star is Valor City, the capital — northeast of the river. Pine Town is in the west, Sunny Village in the southeast. Check the map key and compass rose to prove it!' },
+      visual: { kind: 'compassMap', caption: '👀 Watch the animation: the compass needle points north, east, south, then west, and the route travels northeast to Valor City, the capital. The Blue River winds down to Lake Hope, Pine Town is in the west, Sunny Village in the southeast. Pause it or tap a direction to look closely!' },
       guided: [
         { prompt: '👀 Look at the map picture. What direction is the capital, Valor City, from the Blue River?', hint: 'Find the gold star. It is up (north) and to the right (east) of the river.', answer: 'northeast', explanation: 'Up is north and right is east, so up-and-right is northeast.' },
         { prompt: 'Which direction is opposite of east?', hint: 'Compass rose: N, S, E, W.', answer: 'west', explanation: 'East and west are opposites.' },
@@ -2976,6 +2981,30 @@ function peYoungLesson(c: Ctx, course: CourseSkill): LessonDraft {
   });
 }
 
+/** Picture for a taught Spanish word in the labeled-scene animation. */
+function spanishSceneIcon(term: string): string {
+  const t = term.toLowerCase();
+  const rules: [string, string][] = [
+    ['buenos', '🌅'], ['buenas', '🌙'], ['hola', '👋'], ['adiós', '👋'],
+    ['cómo estás', '😊'], ['estoy', '👍'], ['llamo', '🏷️'], ['llamas', '❓'],
+    ['por favor', '🙏'], ['gracias', '💛'], ['perdón', '🙏'], ['permiso', '🚪'],
+    ['entiendo', '🤔'], ['repetir', '🔁'], ['despacio', '🐢'], ['ayuda', '🆘'],
+    ['cómo se dice', '💬'], ['no sé', '🤷'], ['casa', '🏠'], ['perro', '🐶'],
+    ['árbol', '🌳'], ['sol', '☀️'], ['libro', '📚'], ['manzana', '🍎'],
+    ['agua', '💧'], ['pollo', '🍗'], ['cuenta', '🧾'], ['quiero', '🍽️'],
+    ['soy', '🙋'], ['ser', '⭐'], ['estar', '📍'], ['qué', '❓'], ['dónde', '🗺️'],
+    ['cuándo', '🕐'], ['por qué', '🤔'], ['ayer', '📅'], ['mañana', '🌅'],
+    ['izquierda', '⬅️'], ['derecha', '➡️'], ['cuesta', '💰'], ['cita', '📅'],
+    ['gustaría', '💭'], ['quisiera', '💭'], ['creo', '💭'], ['opinión', '💬'],
+    ['acuerdo', '🤝'], ['embargo', '↔️'], ['verb', '🏃'], ['yo', '🙋'],
+    ['nosotros', '👥'], ['muertos', '🌼'], ['ofrenda', '🕯️'], ['usted', '🎩'],
+    ['sobremesa', '🍽️'], ['fui', '🚶'], ['tuve', '🎒'], ['preterite', '⏮️'],
+    ['infinitive', '🔮'],
+  ];
+  for (const [needle, icon] of rules) if (t.includes(needle)) return icon;
+  return '⭐';
+}
+
 function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
   const facts = course.facts;
   const words = course.words;
@@ -3127,6 +3156,16 @@ function courseLesson(c: Ctx, course: CourseSkill): LessonDraft {
             caption:
               '👀 Mira la foto — look at the picture! All 8 colors and every number from 1 (uno) to 20 (veinte) are here. Point to each color and say it, then count uno to veinte.',
           }
+        : course.subject === 'Spanish' && facts.length <= 9
+          ? {
+              kind: 'spanishScene',
+              items: facts.map((f) => ({
+                es: f.term,
+                en: f.definition.split(' — say')[0],
+                icon: spanishSceneIcon(f.term),
+              })),
+              caption: `👀 Mira la foto — watch each picture light up and its Spanish word appear. Point to each one and say it out loud. All ${facts.length} words from this lesson are here.`,
+            }
         : facts.length > 4 || course.subject === 'Spanish'
           ? {
               kind: 'fullSet',
