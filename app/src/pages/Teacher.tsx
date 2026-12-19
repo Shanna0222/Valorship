@@ -92,6 +92,7 @@ import {
   checkAnswer,
   generatePracticeSet,
   practiceCountForSkill,
+  scrubAnswerFromText,
   type PracticeQuestion,
 } from '../lib/practice';
 import {
@@ -148,6 +149,7 @@ interface WorkbookSave {
   notepadByQuestion?: Record<number, string>;
   sentNotes?: AnswerNote[];
   showNotepad?: boolean;
+  answerLog?: {questionIndex:number;prompt:string;given:string;correct:boolean}[];
 }
 
 /** Lesson progress snapshot: where she left off, guided answers, done state. */
@@ -337,6 +339,7 @@ export default function Teacher() {
   // 📝 Notepad (all grades): typed work per question, sent with answers.
   const [notepadByQuestion, setNotepadByQuestion] = useState<Record<number, string>>({});
   const [sentNotes, setSentNotes] = useState<AnswerNote[]>([]);
+  const [answerLog, setAnswerLog] = useState<{questionIndex:number;prompt:string;given:string;correct:boolean}[]>([]);
   // P5 insight data: last 14 days of practice + gradebook for this student.
   const [insightSessions, setInsightSessions] = useState<PracticeSession[]>([]);
   const [insightGrades, setInsightGrades] = useState<GradebookEntry[]>([]);
@@ -791,7 +794,7 @@ export default function Teacher() {
     setSessionOwner({ studentId: selectedStudent ?? '', skillId: save.skillId, subject: save.subject });
     setSubject(save.subject);
     setPickedSkillId(save.skillId);
-    setQuestions(save.questions);
+    setQuestions(save.questions.map(q=>({...q,hint:scrubAnswerFromText(q.hint,[q.answer,...(q.accepted??[])])})));
     setQIndex(Math.min(save.qIndex, save.questions.length - 1));
     setInput(save.input);
     setSelectedChoice(save.selectedChoice);
@@ -814,6 +817,7 @@ export default function Teacher() {
     setSentDrawings(save.sentDrawings ?? []);
     setNotepadByQuestion(save.notepadByQuestion ?? {});
     setSentNotes(save.sentNotes ?? []);
+    setAnswerLog(save.answerLog ?? []);
     setShowNotepad(save.showNotepad ?? false);
     setCoinsEarned(0);
     setSaveNote(null);
@@ -894,6 +898,7 @@ export default function Teacher() {
       notepadByQuestion,
       sentNotes,
       showNotepad,
+      answerLog,
     };
     const status = saveAutosaveDetailed(
       autosaveKey('workbook', selectedStudent, owner.skillId),
@@ -921,6 +926,7 @@ export default function Teacher() {
     notepadByQuestion,
     sentNotes,
     showNotepad,
+    answerLog,
   ]);
 
   // P5: recent low scores (last 14 days, under 85%). Practice is grouped by
@@ -1024,6 +1030,7 @@ export default function Teacher() {
     setSentDrawings([]);
     setNotepadByQuestion({});
     setSentNotes([]);
+    setAnswerLog([]);
     setShowNotepad(false);
     setCoinsEarned(0);
     setSaveNote(null);
@@ -1110,6 +1117,7 @@ export default function Teacher() {
     setSentDrawings([]);
     setNotepadByQuestion({});
     setSentNotes([]);
+    setAnswerLog([]);
     setShowNotepad(false);
     setCoinsEarned(0);
     setSaveNote(null);
@@ -1368,7 +1376,12 @@ export default function Teacher() {
       setSentNotes((prev) => prev.filter((n) => n.questionIndex !== qIndex));
     }
 
-    if (checkAnswer(currentQuestion, given)) {
+    const isCorrect = checkAnswer(currentQuestion, given);
+    if (isCorrect || attempts + 1 >= 2) {
+      setAnswerLog(prev => [...prev.filter(e=>e.questionIndex!==qIndex),
+        {questionIndex:qIndex,prompt:currentQuestion.prompt,given:given.trim(),correct:isCorrect}]);
+    }
+    if (isCorrect) {
       if (attempts === 0) setFirstTryCorrect((n) => n + 1);
       setCorrectCount((n) => n + 1);
       const message = `${TEACHER_FEEDBACK[Math.floor(Math.random() * TEACHER_FEEDBACK.length)]} ${currentQuestion.explanation}`;
@@ -1383,15 +1396,16 @@ export default function Teacher() {
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
     if (nextAttempts >= 2) {
-      const message = `Not yet — that one needs more practice, so we will move on and come back to this skill. Remember the hint: ${currentQuestion.hint} Your parent can review this one with you.`;
+      const message = `Not yet — that one needs more practice, so we will move on and come back to this skill. Remember the hint: ${scrubAnswerFromText(currentQuestion.hint,[currentQuestion.answer,...(currentQuestion.accepted??[])])} Your parent can review this one with you.`;
       setFeedback({ kind: 'missed', message, given: given.trim() });
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
       }
     } else {
-      const message = `Not yet. Let's look at it again. Hint: ${currentQuestion.hint} Take your time and try once more.`;
+      const message = `Not yet. Let's look at it again. Hint: ${scrubAnswerFromText(currentQuestion.hint,[currentQuestion.answer,...(currentQuestion.accepted??[])])} Take your time and try once more.`;
       setFeedback({ kind: 'wrong', message, given: given.trim() });
+      setSelectedChoice(null);
       if (autoRead && speechSupported) {
         setSpeaking('feedback');
         speak(message, { voiceURI, onEnd: () => setSpeaking(null) });
@@ -2387,12 +2401,12 @@ export default function Teacher() {
                               </p>
                               {guidedState[i] === 'hint' && (
                                 <p className="mt-2.5 rounded-2xl bg-white px-4 py-3 text-[15px] leading-relaxed text-navy-700 ring-1 ring-gold-200">
-                                  <strong>Hint:</strong> {guided.hint}
+                                  <strong>Hint:</strong> {scrubAnswerFromText(guided.hint,[guided.answer])}
                                 </p>
                               )}
                               {guidedState[i] === 'how' && (
                                 <p className="mt-2.5 rounded-2xl bg-sky-50 px-4 py-3 text-[15px] leading-relaxed text-sky-900 ring-1 ring-sky-200">
-                                  <strong>Here is how:</strong> {guided.hint} Use our
+                                  <strong>Here is how:</strong> {scrubAnswerFromText(guided.hint,[guided.answer])} Use our
                                   strategy, “{lesson.strategyName}” —{' '}
                                   {lesson.teachSteps[0] ?? lesson.goal} Now try it
                                   yourself, one step at a time.
@@ -2648,7 +2662,7 @@ export default function Teacher() {
                         const isRightPick = feedback?.kind === 'correct' && isPicked;
                         const isWrongPick =
                           (feedback?.kind === 'wrong' || feedback?.kind === 'missed') &&
-                          feedback.given === choice;
+                          (feedback.given??'').trim() === choice.trim();
                         const locked = feedback?.kind === 'correct' || feedback?.kind === 'missed';
                         return (
                           <button
@@ -2945,6 +2959,21 @@ export default function Teacher() {
                       </div>
                     )}
                     {saveNote && <div className="alert-error mt-4">{saveNote}</div>}
+                    {answerLog.some(e=>!e.correct) && (
+                      <div className="mt-5">
+                        <h3 className="font-display text-xl font-semibold text-navy-900">{isStudentPortal ? 'Questions to review with your parent' : 'Review together — missed questions'}</h3>
+                        <p className="mt-1 text-[15px] text-navy-600">This review is read-only — answers cannot be changed here. Retaking starts a fresh practice set.</p>
+                        <ul className="mt-3 space-y-3">
+                          {answerLog.filter(e=>!e.correct).map(e=>{const q=questions[e.questionIndex];return(
+                            <li key={e.questionIndex} className="rounded-2xl border border-rose-100 bg-rose-50/60 px-5 py-4">
+                              <p className="whitespace-pre-wrap text-[17px] font-semibold text-navy-900">{e.prompt}</p>
+                              <p className="mt-2 text-[15px] text-navy-700">{studentName} answered: <strong>{e.given||'(blank)'}</strong>
+                              {!isStudentPortal && q && <> · Correct answer: <strong>{q.answer}{q.unit?` ${q.unit}`:''}</strong></>}</p>
+                              {!isStudentPortal && q && <p className="mt-1.5 text-[15px] text-navy-600">{q.explanation}</p>}
+                            </li>);})}
+                        </ul>
+                      </div>
+                    )}
                     {sentDrawings.length > 0 && (
                       <div className="mt-5 rounded-3xl border border-gold-200 bg-gold-50 px-5 py-4">
                         <p className="font-display text-lg font-semibold text-navy-900">
