@@ -216,10 +216,17 @@ function escapeRegExp(s: string): string {
  */
 function guardAnswer(lines: string[], ctx: AskContext): string[] {
   if (ctx.completed || !ctx.question) return lines;
-  const answer = ctx.question.answer?.trim();
-  if (!answer || answer.length < 2) return lines;
-  const pattern = new RegExp(`\\b${escapeRegExp(answer)}\\b`, 'gi');
-  return lines.map((line) => line.replace(pattern, '____'));
+  const variants = [...new Set([ctx.question.answer, ...(ctx.question.accepted ?? []),
+    ctx.question.numericAnswer !== undefined ? String(ctx.question.numericAnswer) : '',
+    (ctx.question.answer ?? '').replace(/,/g, '')])]
+    .map(v => (v ?? '').trim()).filter(v => v.length >= 1)
+    .sort((a,b)=>b.length-a.length);
+  let out = lines;
+  for (const v of variants) {
+    const pattern = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(v)}(?![A-Za-z0-9])`, 'gi');
+    out = out.map((line) => line.replace(pattern, '____'));
+  }
+  return out;
 }
 
 interface MathProblem {

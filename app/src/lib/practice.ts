@@ -94,9 +94,26 @@ function shuffle<T>(items: T[]): T[] {
 }
 
 let questionSeq = 0;
+/* Anti-cheat (Shanna, Dec 18): a hint must NEVER state the answer.
+   Fact-template hints often quoted the taught fact that IS the answer,
+   so after one wrong try the student could read the correct choice.
+   Scrub the answer (and accepted variants) out of every hint at
+   generation; if scrubbing guts it, use a generic strategy hint. */
+export function scrubAnswerFromText(text: string, answers: (string|undefined)[]): string {
+  let out = text;
+  const variants = [...new Set(answers.flatMap(a=>a?[a, a.replace(/,/g,'')]:[]))].filter(a=>a.trim().length>=1).sort((x,y)=>y.length-x.length);
+  for (const v of variants) {
+    const esc = v.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    out = out.replace(new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`,'gi'),'____');
+  }
+  return out;
+}
 function q(partial: Omit<PracticeQuestion, 'id'>): PracticeQuestion {
   questionSeq += 1;
-  return { id: `pq-${questionSeq}`, ...partial };
+  let hint = scrubAnswerFromText(partial.hint,[partial.answer,...(partial.accepted??[]),partial.numericAnswer!==undefined?String(partial.numericAnswer):undefined]);
+  if ((hint.match(/____/g)?.length??0)>=2 || hint.replace(/____/g,'').trim().length<18)
+    hint = 'Look back at the lesson strategy and take it one small step at a time. Say what the question is asking in your own words first.';
+  return { id: `pq-${questionSeq}`, ...partial, hint };
 }
 
 /** Build a 4-choice question around a correct answer and distractors. */
