@@ -62,6 +62,7 @@ interface MultiplicationSave {
   correctCount: number;
   currentDrawing?: SelectedDrawing;
   sentDrawings?: AnswerDrawing[];
+  answerLog?: {index:number;a:number;b:number;given:string;correct:boolean}[];
 }
 
 function makeFacts(table: number | 'mixed', count: number, grade: number): Fact[] {
@@ -123,6 +124,7 @@ export default function MultiplicationTab({
   const [gradePosted, setGradePosted] = useState<string | null>(null);
   const [currentDrawing, setCurrentDrawing] = useState<SelectedDrawing>(NO_DRAWING);
   const [sentDrawings, setSentDrawings] = useState<AnswerDrawing[]>([]);
+  const [answerLog, setAnswerLog] = useState<{index:number;a:number;b:number;given:string;correct:boolean}[]>([]);
   const finishedRef = useRef(false);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const answerInputRef = useRef<HTMLInputElement>(null);
@@ -176,6 +178,7 @@ export default function MultiplicationTab({
     setCorrectCount(save.correctCount);
     setCurrentDrawing(save.currentDrawing ?? NO_DRAWING);
     setSentDrawings(save.sentDrawings ?? []);
+    setAnswerLog(save.answerLog ?? []);
     setCoinsEarned(0);
     setGradePosted(null);
     setRestoredSession(true);
@@ -198,6 +201,7 @@ export default function MultiplicationTab({
       correctCount,
       currentDrawing,
       sentDrawings,
+      answerLog,
     };
     setSaveStatus(saveAutosaveDetailed(autosaveKey('multiplication', studentId), save));
   }, [
@@ -217,6 +221,7 @@ export default function MultiplicationTab({
     correctCount,
     currentDrawing,
     sentDrawings,
+    answerLog,
   ]);
 
   // Focus "Next question" once answered; cursor in the box for each new fact.
@@ -295,6 +300,7 @@ export default function MultiplicationTab({
     setCorrectCount(0);
     setCurrentDrawing(NO_DRAWING);
     setSentDrawings([]);
+    setAnswerLog([]);
     setCoinsEarned(0);
     setGradePosted(null);
     setFinished(false);
@@ -319,6 +325,9 @@ export default function MultiplicationTab({
         ...prev.filter((d) => d.questionIndex !== index),
         drawing,
       ]);
+    }
+    if (value === answer || attempts + 1 >= 2) {
+      setAnswerLog(prev=>[...prev.filter(e=>e.index!==index),{index,a:current.a,b:current.b,given:input.trim(),correct:value===answer}]);
     }
     if (value === answer) {
       if (attempts === 0) {
@@ -834,6 +843,19 @@ export default function MultiplicationTab({
                 </span>
               )}
             </div>
+            {answerLog.some(e=>!e.correct) && (
+              <div className="mt-5 text-left">
+                <h3 className="font-display text-xl font-semibold text-navy-900">{isStudentPortal ? 'Facts to review with your parent' : 'Review together — missed facts'}</h3>
+                <p className="mt-1 text-[15px] text-navy-600">Read-only review — answers cannot be changed here. Retaking starts fresh facts.</p>
+                <ul className="mt-3 space-y-2">
+                  {answerLog.filter(e=>!e.correct).map(e=>(
+                    <li key={e.index} className="rounded-2xl border border-rose-100 bg-rose-50/60 px-5 py-3 text-[16px] text-navy-800">
+                      {e.a} × {e.b} — {studentName} answered <strong>{e.given||'(blank)'}</strong>
+                      {!isStudentPortal && <> · Correct answer: <strong>{e.a*e.b}</strong></>}
+                    </li>))}
+                </ul>
+              </div>
+            )}
             {gradePosted && (
               <p className="mt-4 font-semibold text-emerald-700">
                 ✓ {gradePosted}. {isStudentPortal ? 'Ask your parent to mark mastery when you are ready.' : 'Grades post automatically — you decide mastery.'}

@@ -26,6 +26,7 @@ import {
   checkAnswer,
   fridayTestSubjectCountsForGrade,
   generatePracticeSet,
+  scrubAnswerFromText,
   type PracticeQuestion,
 } from '../../lib/practice';
 import { gradeNumber, normalizeGrade, recommendQueue } from '../../lib/teacher';
@@ -284,7 +285,7 @@ export default function FridayTest({
     }
     setCurrentAttempt(save.attempt ?? 1);
     setSessionOwner(student.id);
-    setQuestions(save.questions);
+    setQuestions(save.questions.map(q=>({...q,hint:scrubAnswerFromText(q.hint,[q.answer,...(q.accepted??[])])})));
     setAnswers(save.answers);
     setQIndex(Math.min(save.qIndex, save.questions.length - 1));
     setInput(save.input);
