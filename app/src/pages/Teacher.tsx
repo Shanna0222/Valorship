@@ -757,6 +757,11 @@ export default function Teacher() {
   }, [selectedStudent, skills.length]);
 
   function markLessonDone() {
+    // Pin the skill on screen BEFORE done-today reloads: finishing marks
+    // this skill done today, which removes it from the recommendation
+    // queue — with no pin, activeSkill silently became queue[0], a
+    // totally different lesson in the same subject (Dec 18 Science bug).
+    if (activeSkill) setPickedSkillId(activeSkill.id);
     setLessonStatus('done');
     // Write immediately: starting practice flips phase in the same batch,
     // so the persist effect (lesson-phase only) would never see 'done'.
@@ -1678,9 +1683,15 @@ export default function Teacher() {
           className="mt-4 rounded-3xl border-2 border-emerald-200 bg-emerald-50 px-5 py-4 text-[15px] font-semibold text-emerald-900"
           role="status"
         >
-          ✅ {subject} is done for today ({subjectDoneToday.evidence.toLowerCase()}).
-          It will be back on {studentName}&apos;s list tomorrow — anything below is
-          optional review.
+          {subjectDoneToday.evidence === 'Lesson finished today' ? (
+            <>✅ Lesson finished — tap the big “✏️ Practice questions” button below
+            when {studentName} is ready. This same lesson stays here; nothing
+            jumps to a different lesson.</>
+          ) : (
+            <>✅ {subject} is done for today ({subjectDoneToday.evidence.toLowerCase()}).
+            It will be back on {studentName}&apos;s list tomorrow — anything below is
+            optional review.</>
+          )}
         </div>
       )}
       {coinToast && <CoinToast amount={coinToast.amount} message={coinToast.message} />}
@@ -2039,6 +2050,16 @@ export default function Teacher() {
                         <IconCheck className="h-5 w-5" />
                         Generate quiz
                       </button>
+                      {lessonStatus !== 'done' && (
+                        <button
+                          type="button"
+                          onClick={markLessonDone}
+                          className="btn-ghost px-6 py-3.5 text-base"
+                        >
+                          <IconCheck className="h-5 w-5" />
+                          Finish lesson without practice (stays on this lesson)
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -2191,18 +2212,20 @@ export default function Teacher() {
                         : 'border-2 border-navy-200 bg-white text-navy-700 hover:border-gold-300 hover:bg-gold-50'
                     }`}
                   >
-                    ✏️ Practice — questions
+                    ✏️ Practice questions
                     {phase === 'practice'
                       ? ` — question ${qIndex + 1} of ${questions.length}`
                       : hasSavedPractice
                         ? ` — resume question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
-                        : ''}
+                        : ` (${practiceCountForSkill(activeSkill)} questions)`}
                   </button>
                 </div>
               )}
               {phase === 'lesson' && activeSkill && (
-                <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 overflow-hidden pb-28 sm:pb-24" style={{ animationDelay: '140ms' }}>
-                  <div className="navy-panel px-6 py-6 text-white sm:px-8">
+                /* No overflow-hidden on the section: it breaks the sticky
+                   tool bar, stranding Practice at the lesson's bottom. */
+                <section id="teacher-lesson" className="card animate-fade-up scroll-mt-6 pb-28 sm:pb-24" style={{ animationDelay: '140ms' }}>
+                  <div className="navy-panel overflow-hidden rounded-t-3xl px-6 py-6 text-white sm:px-8">
                     <div className="relative flex flex-wrap items-start gap-4">
                       <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 text-navy-950 shadow-gold">
                         <IconTeacher className="h-8 w-8" />
@@ -2272,13 +2295,26 @@ export default function Teacher() {
                         </span>
                       )}
                     </p>
+                    {/* Practice entry, obvious at the TOP of the lesson —
+                        not only a tab above the card or a bar at the
+                        bottom of a long lesson (Dec 18 Science bug). */}
+                    <button
+                      type="button"
+                      onClick={startPractice}
+                      className="btn-primary mb-5 flex min-h-[64px] w-full items-center justify-center gap-2 px-6 py-4 text-lg font-bold"
+                    >
+                      <IconBook className="h-6 w-6" />
+                      {hasSavedPractice
+                        ? `✏️ Resume practice questions — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
+                        : `✏️ Practice questions (${practiceCountForSkill(activeSkill)} questions) — tap when ready`}
+                    </button>
                     {calm.enabled && calm.simpleInstructions && (
                       <div className="mb-5 rounded-3xl border-2 border-teal-200 bg-teal-50/70 px-5 py-4">
                         <p className="font-display text-lg font-semibold text-navy-900">Here is the plan</p>
                         <ol className="mt-2 list-decimal space-y-1 pl-6 text-[17px] leading-relaxed text-navy-800">
                           <li>First, read or listen to this lesson.</li>
                           <li>Then, try the “Your turn” part.</li>
-                          <li>Last, tap Practice when you are ready. You can take a break anytime.</li>
+                          <li>Last, tap the big “Practice questions” button when you are ready. You can take a break anytime.</li>
                         </ol>
                       </div>
                     )}
@@ -2530,22 +2566,22 @@ export default function Teacher() {
                           completed: false,
                         }}
                       />
+                      <button type="button" onClick={startPractice} className="btn-primary order-first min-h-[56px] w-full px-7 py-3.5 text-lg font-bold sm:order-none sm:w-auto sm:px-5 sm:text-[15px]">
+                        <IconBook className="h-5 w-5" />
+                        {hasSavedPractice
+                          ? `✏️ Resume practice — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
+                          : `✏️ Practice questions (${practiceCountForSkill(activeSkill)})`}
+                      </button>
                       {lessonStatus !== 'done' && (
                         <button
                           type="button"
-                          onClick={markLessonDone}
+                          onClick={startPractice}
                           className="btn-navy px-6 py-3.5 text-base sm:px-4 sm:text-[15px]"
                         >
                           <IconCheck className="h-5 w-5" />
-                          I finished this lesson
+                          I finished this lesson → practice
                         </button>
                       )}
-                      <button type="button" onClick={startPractice} className="btn-primary px-7 py-3.5 text-base sm:px-5 sm:text-[15px]">
-                        <IconBook className="h-5 w-5" />
-                        {hasSavedPractice
-                          ? `Resume practice — question ${(savedPractice?.qIndex ?? 0) + 1} of ${savedPractice?.questions.length}`
-                          : 'Start practice — questions'}
-                      </button>
                     </div>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-sm font-semibold text-navy-600">More lesson options</summary>
